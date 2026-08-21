@@ -1,0 +1,147 @@
+# Tonight — Product Requirements Document
+
+**Version:** 1.0 (MVP)
+**Initial market:** Pacific Beach / San Diego, CA
+**Status:** MVP specification — approved for build
+
+---
+
+## 1. The problem
+
+At 7 PM on a Friday, deciding where to go out is an unstructured group-chat
+problem. People text friends, scroll Instagram stories, check Snap Maps, and
+still guess wrong. Bars, meanwhile, have no way to know how busy they'll be
+until the door count tells them — too late to do anything about it.
+
+## 2. The product
+
+**Tonight** answers one question, fast:
+
+> "Where is everyone going tonight?"
+
+A user opens the app and within five seconds sees a ranked list of the bars in
+their neighborhood, ordered by how many people have said they're going. One tap
+on **I'm Going** adds them to the count and drops them into that bar's chat room
+for that night.
+
+Everything else in the product exists to support that loop.
+
+## 3. Success criteria
+
+**North-star metric: Weekly Active RSVPs** — the number of distinct users who
+tap "I'm Going" at least once in a calendar week.
+
+| Metric | MVP target (week 8, Pacific Beach) |
+| --- | --- |
+| Weekly Active RSVPs | 1,200 |
+| RSVPs per active user per week | ≥ 1.4 |
+| Weekend-over-weekend retention | ≥ 35% |
+| Venues with ≥ 25 RSVPs on a Friday | ≥ 8 |
+| Chat participation (RSVP → sends ≥1 message) | ≥ 18% |
+| Verified venues live | ≥ 20 |
+
+Downloads are explicitly **not** a success metric.
+
+## 4. Users
+
+### 4.1 Regular user (`USER`)
+21–30, lives in or visits a dense nightlife neighborhood, goes out 1–3 nights a
+week, decides where to go between 6 PM and 10 PM, usually in a group of 2–6.
+
+Jobs to be done:
+- See where the crowd is going tonight, before committing.
+- Commit publicly enough that friends can follow.
+- Coordinate timing with whoever else is going.
+- Find out about tonight-only deals worth walking toward.
+
+### 4.2 Venue admin (`VENUE_ADMIN`)
+Owner, GM, or marketing manager of a bar. Has a phone, limited time, and cares
+about one number: how many people are coming tonight versus the bar down the
+street.
+
+Jobs to be done:
+- Know tonight's projected crowd before doors.
+- Move the number when it is low (promotion, event, DJ announcement).
+- Be findable and accurate on the platform.
+- Beat the neighbors on the leaderboard.
+
+### 4.3 Platform admin (`PLATFORM_ADMIN`)
+Trust, safety, and venue-verification operations.
+
+## 5. MVP scope
+
+### In scope
+1. Account creation (email or phone + password), session auth
+2. Profile: first name, photo, age, optional gender/bio/interests
+3. Location: GPS-assisted or manual neighborhood selection
+4. Venue directory with geographic hierarchy (country → region → city → neighborhood → venue)
+5. Night selection (rolling 7-day strip)
+6. `I'm Going` RSVP, one row per user × venue × night
+7. Live RSVP counts pushed to open clients
+8. Venue ranking by RSVP count within a neighborhood
+9. Trending / "hot" detection from 60-minute RSVP velocity
+10. Venue detail page with People Going (privacy-filtered)
+11. Per-venue, per-night chat gated on an active RSVP
+12. Venue claim + platform verification workflow
+13. Venue dashboard: tonight's count, rank, growth, recent activity
+14. Venue promotions with audience targeting
+15. Notification inbox + delivery fan-out (in-app now, push adapter ready)
+16. Admin dashboard: verification queue, reports, suspensions, analytics
+17. Report and block for users, messages, and venues
+18. Privacy controls on profile, RSVP visibility, People Going, and messaging
+
+### Explicitly out of scope for v1
+Dating/matching, payments between users, food ordering, ticketing, table
+reservations, ride-share integration, a general social feed, AI features,
+loyalty programs, crypto, gamification beyond the leaderboard.
+
+### Deferred to MVP+
+Friend graph and "3 friends are going" (schema included, UI deferred), map view
+(coordinates stored, renderer deferred), photo messages in chat, demographic
+analytics for venues.
+
+## 6. Core flow (target: < 30 seconds)
+
+```
+Open app
+  → neighborhood already known (stored from onboarding, GPS-confirmed)
+  → "TONIGHT — Friday" ranked venue list
+  → tap venue
+  → "247 people going"
+  → tap I'm Going
+  → 248 people going, button becomes "You're Going ✓"
+  → chat room unlocked
+  → People Going visible
+```
+
+## 7. Product principles
+
+1. **One question, one screen.** The home screen answers "where is everyone
+   going tonight" without scrolling, tapping, or filtering.
+2. **The count is the product.** Anything that makes the count less trustworthy
+   (bots, stale RSVPs, inflated venue self-RSVPs) is a P0 bug.
+3. **Never broadcast location.** The platform communicates *intent* ("I'm going
+   to Mavericks"), never live GPS coordinates of a person.
+4. **Density over geography.** One neighborhood that feels full beats ten that
+   feel empty. No expansion until the PB numbers hold.
+5. **Not a directory.** Hours and addresses exist to support tonight's decision,
+   not to be browsed.
+6. **Competition is a feature.** Venues should be able to see they are losing,
+   and have a lever to fix it before 10 PM.
+
+## 8. Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| Cold-start: empty counts make the app useless | Seed 20–50 PB venues; launch with campus/venue street teams; venue-side QR codes that RSVP on scan |
+| Venues inflate their own counts | Rate limits, one RSVP per user per venue per night, device/account heuristics, admin audit of RSVP velocity anomalies |
+| Chat becomes a harassment vector | RSVP-gated entry, per-night rooms that archive, report/block, admin moderation queue, message rate limits |
+| Users RSVP and don't show, eroding venue trust | Position the number as *intent*, not attendance; report it that way in the venue dashboard |
+| Privacy backlash | No live location, opt-out of People Going, RSVP visibility control, minimal PII collection |
+
+## 9. Business model (v1)
+
+Free for users. Venue monetization deferred until ≥ 20 verified venues are
+active weekly; the first paid tier is a venue subscription for the dashboard and
+promotion tools. Promoted placement in discovery is built into the ranking
+service behind a flag but is **off** for MVP so ranking stays trustworthy.
