@@ -1,0 +1,14 @@
+{
+  "name": "tonight",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tonight — social bar discovery, RSVP, crowd and promotion platform",
+  "type": "module",
+  "engines": { "node": ">=22.5.0" },
+  "scripts": {
+    "start": "node server/index.js",
+    "seed": "node server/seed.js",
+    "reset": "node server/seed.js --reset",
+    "test": "node --test test/*.test.js"
+  }
+}

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0b12" />
+  <meta name="description" content="Tonight — see where everyone is going before you decide." />
+  <title>Tonight — where is everyone going?</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>" />
+</head>
+<body>
+  <div id="app" class="app">
+    <div class="boot">Loading tonight…</div>
+  </div>
+
+  <nav id="tabbar" class="tabbar" hidden>
+    <button class="tab" data-route="home">
+      <span class="tab-icon">🏠</span><span class="tab-label">Home</span>
+    </button>
+    <button class="tab" data-route="discover">
+      <span class="tab-icon">🔍</span><span class="tab-label">Discover</span>
+    </button>
+    <button class="tab" data-route="activity">
+      <span class="tab-icon">⚡</span><span class="tab-label">Activity</span>
+      <span class="tab-badge" id="activity-badge" hidden></span>
+    </button>
+    <button class="tab" data-route="chats">
+      <span class="tab-icon">💬</span><span class="tab-label">Chat</span>
+    </button>
+    <button class="tab" data-route="profile">
+      <span class="tab-icon">👤</span><span class="tab-label">Profile</span>
+    </button>
+  </nav>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
