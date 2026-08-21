@@ -1,5 +1,5 @@
 import { all, get, run } from '../db.js';
-import { rankVenues, venueCount, venueRank, livePromotionsByVenue, distanceMiles } from '../ranking.js';
+import { rankVenues, venueCount, venueRank, distanceMiles } from '../ranking.js';
 import { resolveNight } from './geo.js';
 import { nightLabel, nightDateFor, now } from '../lib/time.js';
 import { notFound } from '../lib/errors.js';
@@ -209,4 +209,3 @@ export function resolveNeighborhood(ctx, { optional = false } = {}) {
   return null;
 }
 
-export { livePromotionsByVenue };

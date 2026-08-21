@@ -148,7 +148,7 @@ function scheduleFeedReorder() {
     state.feed.venues.sort((a, b) => b.going - a.going || b.last_hour - a.last_hour);
     state.feed.venues.forEach((v, i) => { v.rank = i + 1; });
     state.feed.total_going = state.feed.venues.reduce((sum, v) => sum + v.going, 0);
-    renderHome();
+    paintHome();   // state is already current from the stream — no round trip
   }, 4000);
 }
 
@@ -494,9 +494,7 @@ async function renderHome() {
   paintHome();
 }
 
-// Separated from the fetch so realtime reorders repaint without a round trip.
-function renderHomeFromState() { paintHome(); }
-
+// Split out from renderHome so a realtime reorder repaints from state alone.
 function paintHome() {
   const feed = state.feed;
   render(
