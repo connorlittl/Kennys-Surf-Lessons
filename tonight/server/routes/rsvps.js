@@ -15,7 +15,7 @@ import { badRequest, notFound } from '../lib/errors.js';
 import { requireVerifiedUser } from '../auth.js';
 import { publish, T } from '../realtime.js';
 import { venueCount, venueRank } from '../ranking.js';
-import { maybeEmitMilestone, notifyFollowersOfRsvp } from '../notifications.js';
+import { maybeEmitMilestone, notifyFriendsOfRsvp } from '../notifications.js';
 import { serializeVenue } from '../serialize.js';
 
 /**
@@ -93,7 +93,7 @@ export async function create(ctx) {
 
   if (!wasGoing) {
     maybeEmitMilestone(venue, night, count);
-    notifyFollowersOfRsvp(user, venue, night);
+    notifyFriendsOfRsvp(user, venue, night);
   }
 
   return {

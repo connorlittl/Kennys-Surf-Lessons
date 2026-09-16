@@ -98,8 +98,11 @@ credits exactly 6 people. Counts returned anywhere in the API are **headcount**
 | PATCH | `/api/me/privacy` | privacy + notification settings |
 | POST | `/api/blocks` / DELETE | block / unblock |
 | GET | `/api/blocks` | who you have blocked |
-| POST | `/api/follows` / DELETE | follow / unfollow (one-way, no approval) |
-| GET | `/api/friends` | the Friends tab: who you follow, `mutual`, where they're going |
+| POST | `/api/friends/requests` | ask to be someone's friend → `pending` |
+| GET | `/api/friends/requests` | the approval queue: `incoming` and `outgoing` |
+| POST | `/api/friends/requests/:id/respond` | `{action: accept\|decline}` — addressee only |
+| DELETE | `/api/friends` | unfriend, or withdraw a request you sent |
+| GET | `/api/friends` | the Friends tab: accepted friends and where they're going |
 | GET | `/api/friends/tonight` | grouped by venue — "3 friends are going" |
 | GET | `/api/users/search?q=` | people search for Add-friends. Min 2 characters, excludes hidden profiles and blocks either way, never returns a contact detail. |
 | POST | `/api/reports` | `{target_type, target_id, reason, details}` |
@@ -107,6 +110,10 @@ credits exactly 6 people. Counts returned anywhere in the API are **headcount**
 **Route order matters**: `/api/users/search` is registered *before*
 `/api/users/:id`. The matcher takes the first match, and `:id` would otherwise
 swallow `search`.
+
+Search results and profiles report `relationship`, one of `none` / `requested`
+(you asked) / `awaiting_you` (they asked) / `friends`, so the client can render
+the right button without a second call.
 
 ### Notifications
 | Method | Path | Notes |

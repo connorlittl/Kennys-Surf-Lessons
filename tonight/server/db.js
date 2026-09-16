@@ -35,6 +35,51 @@ function migrate() {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all();
     if (!columns.some((c) => c.name === column)) db.exec(sql);
   }
+  backfillFriendships();
+}
+
+/**
+ * One-time backfill from the old one-way `follows` table.
+ *
+ * A follow that went both ways was already a mutual relationship, so it becomes
+ * an accepted friendship. A one-way follow becomes a PENDING request — it was
+ * never approved by the other person, and silently promoting it to a friendship
+ * would hand out exactly the access the approval requirement exists to gate.
+ * `follows` is left in place; nothing writes to it any more.
+ */
+function backfillFriendships() {
+  const pending = db.prepare(`SELECT COUNT(*) AS n FROM friendships`).get();
+  if (pending.n > 0) return;
+  const legacy = db.prepare(`SELECT COUNT(*) AS n FROM follows`).get();
+  if (legacy.n === 0) return;
+
+  const at = new Date().toISOString();
+  db.exec('BEGIN');
+  try {
+    // Mutual pairs -> accepted, recorded once with the lower id as requester.
+    db.prepare(
+      `INSERT OR IGNORE INTO friendships (requester_id, addressee_id, status, created_at, responded_at)
+       SELECT a.follower_id, a.followee_id, 'accepted', ?, ?
+         FROM follows a
+         JOIN follows b ON b.follower_id = a.followee_id AND b.followee_id = a.follower_id
+        WHERE a.follower_id < a.followee_id`,
+    ).run(at, at);
+
+    // Everything left over -> pending, still awaiting the other person.
+    db.prepare(
+      `INSERT OR IGNORE INTO friendships (requester_id, addressee_id, status, created_at)
+       SELECT f.follower_id, f.followee_id, 'pending', ?
+         FROM follows f
+        WHERE NOT EXISTS (
+          SELECT 1 FROM friendships fr
+           WHERE (fr.requester_id = f.follower_id AND fr.addressee_id = f.followee_id)
+              OR (fr.requester_id = f.followee_id AND fr.addressee_id = f.follower_id))`,
+    ).run(at);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 export function getDb() {

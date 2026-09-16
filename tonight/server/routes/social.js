@@ -1,4 +1,4 @@
-// Profiles, privacy, follows, blocks, reports — the consent layer.
+// Profiles, privacy, friendships, blocks, reports — the consent layer.
 import { all, get, run, transaction } from '../db.js';
 import { validate } from '../lib/validate.js';
 import { now, nightDateFor } from '../lib/time.js';
@@ -8,6 +8,11 @@ import {
   serializeSelf, serializePublicUser, serializePrivacy,
   canViewProfile, isBlockedEitherWay, blockedIdsFor,
 } from '../serialize.js';
+import {
+  areFriends, relationshipTo, friendIdsFor, requestFriendship,
+  respondToRequest, removeFriendship, severOnBlock, pendingRequestsFor,
+} from '../friendships.js';
+import { emit } from '../notifications.js';
 
 export async function updateProfile(ctx) {
   const user = requireActiveUser(ctx);
@@ -87,11 +92,9 @@ export async function userProfile(ctx) {
   // "Tonight: Mavericks ✓" — shown only when the target's RSVP visibility allows.
   const privacy = get(`SELECT * FROM privacy_settings WHERE user_id = :id`, { id: target.id });
   let tonight = null;
-  // 'friends' requires a MUTUAL follow. Follows are one-way and need no
-  // approval, so accepting a one-way edge here would let anyone see your plans
-  // just by tapping Add.
+  // 'friends' means an ACCEPTED friendship. A pending request grants nothing.
   const showRsvp = privacy?.rsvp_visibility === 'everyone' ||
-    (privacy?.rsvp_visibility === 'friends' && viewer && areMutual(viewer.id, target.id)) ||
+    (privacy?.rsvp_visibility === 'friends' && viewer && areFriends(viewer.id, target.id)) ||
     (viewer && viewer.id === target.id);
 
   if (showRsvp) {
@@ -107,31 +110,92 @@ export async function userProfile(ctx) {
       ...serializePublicUser(target, viewer),
       interests,
       tonight,
-      following: viewer ? isFollowing(viewer.id, target.id) : false,
+      relationship: viewer ? relationshipTo(viewer.id, target.id) : 'none',
       can_message: canMessage(viewer, target),
     },
   };
 }
 
-export async function follow(ctx) {
+/** POST /api/friends/requests — ask to be someone's friend. */
+export async function requestFriend(ctx) {
   const user = requireVerifiedUser(ctx);
   const input = validate(ctx.body, { user_id: { type: 'int', required: true, min: 1 } });
-  if (input.user_id === user.id) throw badRequest('You cannot follow yourself.');
-  if (!get(`SELECT 1 AS ok FROM users WHERE id = :id AND status = 'active'`, { id: input.user_id })) {
-    throw notFound('No such user.');
-  }
-  if (isBlockedEitherWay(user.id, input.user_id)) throw forbidden('Not available.');
+  if (input.user_id === user.id) throw badRequest('You cannot friend yourself.');
 
-  run(`INSERT OR IGNORE INTO follows (follower_id, followee_id, created_at) VALUES (:a, :b, :at)`,
-    { a: user.id, b: input.user_id, at: now() });
-  return { status: 201, body: { following: true, user_id: input.user_id } };
+  const target = get(`SELECT id, first_name FROM users WHERE id = :id AND status = 'active'`,
+    { id: input.user_id });
+  if (!target) throw notFound('No such user.');
+  // A block hides the other person entirely; "not found" is the honest answer.
+  if (isBlockedEitherWay(user.id, target.id)) throw notFound('No such user.');
+
+  const result = requestFriendship(user.id, target.id);
+
+  if (result.status === 'requested') {
+    emit({
+      type: 'friend_request',
+      userIds: [target.id],
+      title: `${user.first_name} sent you a friend request`,
+      data: { user_id: user.id },
+    });
+  } else if (result.auto_accepted) {
+    emit({
+      type: 'friend_request',
+      userIds: [target.id],
+      title: `You and ${user.first_name} are now friends`,
+      data: { user_id: user.id },
+    });
+  }
+
+  return { status: 201, body: { relationship: result.status, auto_accepted: result.auto_accepted } };
 }
 
-export async function unfollow(ctx) {
+/** GET /api/friends/requests — the approval queue, both directions. */
+export async function listRequests(ctx) {
+  const user = requireUser(ctx);
+  const { incoming, outgoing } = pendingRequestsFor(user.id);
+  const blocked = blockedIdsFor(user.id);
+  const shape = (rows) => rows
+    .filter((r) => !blocked.has(r.user_id))
+    .map((r) => ({
+      request_id: r.id,
+      created_at: r.created_at,
+      user: serializePublicUser({ ...r, id: r.user_id }, user),
+    }));
+
+  return { incoming: shape(incoming), outgoing: shape(outgoing) };
+}
+
+/** POST /api/friends/requests/:id/respond — accept or decline. */
+export async function respondToFriendRequest(ctx) {
+  const user = requireVerifiedUser(ctx);
+  const input = validate(ctx.body, {
+    action: { type: 'enum', values: ['accept', 'decline'], required: true },
+  });
+
+  const edge = respondToRequest(user.id, Number(ctx.params.id) || 0, input.action);
+  if (!edge) throw notFound('No pending request to respond to.');
+
+  if (input.action === 'accept') {
+    emit({
+      type: 'friend_request',
+      userIds: [edge.requester_id],
+      title: `${user.first_name} accepted your friend request`,
+      data: { user_id: user.id },
+    });
+  }
+  // A decline is silent — telling someone they were turned down invites
+  // exactly the follow-up the decline was meant to avoid.
+
+  return { relationship: input.action === 'accept' ? 'friends' : 'none' };
+}
+
+/** DELETE /api/friends — unfriend, or withdraw a request you sent. */
+export async function removeFriend(ctx) {
   const user = requireActiveUser(ctx);
   const input = validate(ctx.body, { user_id: { type: 'int', required: true, min: 1 } });
-  run(`DELETE FROM follows WHERE follower_id = :a AND followee_id = :b`, { a: user.id, b: input.user_id });
-  return { following: false, user_id: input.user_id };
+  const removed = removeFriendship(user.id, input.user_id);
+  if (!removed) throw notFound('You are not connected to that person.');
+  return { relationship: 'none', user_id: input.user_id };
 }
 
 /**
@@ -142,31 +206,31 @@ export function friendsGoingByVenue(userId, nightDate) {
   const byVenue = new Map();
   if (!userId) return byVenue;
 
+  const friendIds = friendIdsFor(userId);
+  if (!friendIds.size) return byVenue;
+
   const rows = all(
     `SELECT v.id AS venue_id, v.name AS venue_name,
             u.id AS user_id, u.first_name, u.profile_photo_url,
-            p.rsvp_visibility,
-            EXISTS (SELECT 1 FROM follows b
-                     WHERE b.follower_id = f.followee_id AND b.followee_id = :uid) AS mutual
-       FROM follows f
-       JOIN rsvps r ON r.user_id = f.followee_id AND r.night_date = :night AND r.status = 'going'
-       JOIN users u ON u.id = f.followee_id AND u.status = 'active'
+            p.rsvp_visibility, r.guests
+       FROM rsvps r
+       JOIN users u ON u.id = r.user_id AND u.status = 'active'
        JOIN venues v ON v.id = r.venue_id AND v.status = 'active'
        JOIN privacy_settings p ON p.user_id = u.id AND p.rsvp_visibility <> 'nobody'
-      WHERE f.follower_id = :uid
+      WHERE r.night_date = :night AND r.status = 'going'
       ORDER BY v.name, u.first_name`,
-    { uid: userId, night: nightDate },
+    { night: nightDate },
   );
 
   const blocked = blockedIdsFor(userId);
   for (const row of rows) {
+    if (!friendIds.has(row.user_id)) continue;      // friends only, always accepted
     if (blocked.has(row.user_id)) continue;
-    // 'friends' visibility needs the follow to go both ways.
-    if (row.rsvp_visibility === 'friends' && !row.mutual) continue;
     if (!byVenue.has(row.venue_id)) byVenue.set(row.venue_id, []);
     byVenue.get(row.venue_id).push({
       id: row.user_id, first_name: row.first_name,
-      profile_photo_url: row.profile_photo_url, mutual: Boolean(row.mutual),
+      profile_photo_url: row.profile_photo_url,
+      party_size: 1 + row.guests,
     });
   }
   return byVenue;
@@ -192,12 +256,13 @@ export async function listFriends(ctx) {
   const night = ctx.query.night || nightDateFor();
 
   const rows = all(
-    `SELECT u.id, u.first_name, u.date_of_birth, u.profile_photo_url, f.created_at,
-            EXISTS (SELECT 1 FROM follows b
-                     WHERE b.follower_id = u.id AND b.followee_id = :uid) AS mutual
-       FROM follows f
-       JOIN users u ON u.id = f.followee_id AND u.status = 'active'
-      WHERE f.follower_id = :uid
+    `SELECT u.id, u.first_name, u.date_of_birth, u.profile_photo_url,
+            COALESCE(f.responded_at, f.created_at) AS since
+       FROM friendships f
+       JOIN users u
+         ON u.id = CASE WHEN f.requester_id = :uid THEN f.addressee_id ELSE f.requester_id END
+        AND u.status = 'active'
+      WHERE f.status = 'accepted' AND (f.requester_id = :uid OR f.addressee_id = :uid)
       ORDER BY u.first_name`,
     { uid: user.id },
   );
@@ -211,15 +276,20 @@ export async function listFriends(ctx) {
     const venueId = venueOf.get(r.id) ?? null;
     return {
       ...serializePublicUser(r, user),
-      mutual: Boolean(r.mutual),
-      followed_at: r.created_at,
+      friends_since: r.since,
       tonight: venueId
         ? { venue_id: venueId, venue_name: get(`SELECT name FROM venues WHERE id = :id`, { id: venueId })?.name }
         : null,
     };
   });
 
-  return { night_date: night, count: friends.length, friends };
+  const { incoming } = pendingRequestsFor(user.id);
+  return {
+    night_date: night,
+    count: friends.length,
+    pending_incoming: incoming.length,
+    friends,
+  };
 }
 
 /**
@@ -233,9 +303,7 @@ export async function searchUsers(ctx) {
   if (q.length < 2) return { query: q, users: [] };
 
   const rows = all(
-    `SELECT u.id, u.first_name, u.date_of_birth, u.profile_photo_url,
-            EXISTS (SELECT 1 FROM follows f
-                     WHERE f.follower_id = :uid AND f.followee_id = u.id) AS following
+    `SELECT u.id, u.first_name, u.date_of_birth, u.profile_photo_url
        FROM users u
        JOIN privacy_settings p ON p.user_id = u.id
       WHERE u.status = 'active'
@@ -252,7 +320,7 @@ export async function searchUsers(ctx) {
     query: q,
     users: rows.filter((r) => !blocked.has(r.id)).map((r) => ({
       ...serializePublicUser(r, user),
-      following: Boolean(r.following),
+      relationship: relationshipTo(user.id, r.id),
     })),
   };
 }
@@ -264,13 +332,11 @@ export async function block(ctx) {
   if (input.user_id === user.id) throw badRequest('You cannot block yourself.');
   if (!get(`SELECT 1 AS ok FROM users WHERE id = :id`, { id: input.user_id })) throw notFound('No such user.');
 
-  transaction(() => {
-    run(`INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (:a, :b, :at)`,
-      { a: user.id, b: input.user_id, at: now() });
-    // A block that leaves the follow edge in place is not really a block.
-    run(`DELETE FROM follows WHERE (follower_id = :a AND followee_id = :b) OR (follower_id = :b AND followee_id = :a)`,
-      { a: user.id, b: input.user_id });
-  });
+  run(`INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (:a, :b, :at)`,
+    { a: user.id, b: input.user_id, at: now() });
+  // A block that leaves the friendship (or a pending request) in place is not
+  // really a block.
+  severOnBlock(user.id, input.user_id);
   return { status: 201, body: { blocked: true, user_id: input.user_id } };
 }
 
@@ -332,20 +398,7 @@ export async function report(ctx) {
   return { status: 201, body: { reported: true, severity } };
 }
 
-function isFollowing(a, b) {
-  return Boolean(get(`SELECT 1 AS ok FROM follows WHERE follower_id = :a AND followee_id = :b`, { a, b }));
-}
 
-/** Both directions followed — the bar for anything gated on "friends". */
-export function areMutual(a, b) {
-  if (a === b) return false;
-  return Boolean(get(
-    `SELECT 1 AS ok FROM follows f1
-       JOIN follows f2 ON f2.follower_id = f1.followee_id AND f2.followee_id = f1.follower_id
-      WHERE f1.follower_id = :a AND f1.followee_id = :b`,
-    { a, b },
-  ));
-}
 
 function canMessage(viewer, target) {
   if (!viewer || viewer.id === target.id) return false;

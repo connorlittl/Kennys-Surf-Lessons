@@ -140,15 +140,39 @@ dashboard's engagement number.
 `reports.target_type` is `user | message | venue`; `moderation_actions` is an
 append-only audit log of every admin decision with the acting admin's id.
 
-### `follows`
-The friend graph, and a first-class part of the product: the feed carries a
-`friends_going` count per venue, and `GET /api/friends` backs the Friends tab.
+### `friendships`
+Friendship is **mutual and requires approval**. A row starts `pending` and only
+an accept makes two people friends; direction is kept so the request can be
+shown to the right side, but an accepted row reads in both directions.
 
-Follows are **one-way and need no approval**, which is what makes "Add" a single
-tap. That has a consequence worth stating plainly: anything gated on *friendship*
-requires a **mutual** follow, because otherwise anyone could see your plans just
-by tapping Add. `rsvp_visibility = 'friends'` therefore checks both directions
-(`areMutual()` in `server/routes/social.js`), not one.
+```sql
+UNIQUE (requester_id, addressee_id)
+status IN ('pending','accepted','declined')
+```
+
+A pending request grants the requester **nothing** — not the other person's
+plans, not a friends-only profile, not a place in their friend count. Every read
+checks for `status = 'accepted'`, never for the mere existence of a row. That is
+the entire purpose of the approval step, so it is worth being blunt about: if a
+query ever tests "is there an edge" instead of "is it accepted", the approval
+requirement is gone.
+
+Two behaviours worth knowing:
+- **Crossed requests auto-accept.** If B asks A while A's request to B is still
+  pending, both sides have clearly said yes and the friendship is created rather
+  than leaving two requests hanging.
+- **A decline is silent.** The requester is not told. Telling someone they were
+  turned down invites exactly the follow-up the decline was meant to avoid.
+
+Blocking deletes the row in both directions, pending requests included.
+
+### `follows` (legacy)
+The previous one-way, no-approval model. Nothing writes to it; `migrate()` in
+`server/db.js` backfills `friendships` from it on first boot — a **mutual**
+follow becomes an accepted friendship, a one-way follow becomes a *pending
+request*, because it was never approved and promoting it would hand out exactly
+the access the approval gate exists to prevent. Safe to drop once that backfill
+has run everywhere.
 
 ## Indexes that matter
 

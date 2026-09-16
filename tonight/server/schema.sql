@@ -278,6 +278,26 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 );
 
 -- ── Social graph, safety ──────────────────────────────────────────────────
+-- Friendship is mutual and requires approval: a row starts 'pending' and only
+-- an accept makes the two people friends. Nothing about a person is revealed to
+-- a requester while a request sits pending.
+--
+-- Direction is kept (who asked whom) so the pending request can be shown to the
+-- right side, but an accepted row is symmetric — read it in both directions.
+CREATE TABLE IF NOT EXISTS friendships (
+  id            INTEGER PRIMARY KEY,
+  requester_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  addressee_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status        TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending','accepted','declined')),
+  created_at    TEXT NOT NULL,
+  responded_at  TEXT,
+  UNIQUE (requester_id, addressee_id),
+  CHECK (requester_id <> addressee_id)
+);
+
+-- Retained, unwritten, for one release: `migrate()` backfills friendships from
+-- it on first boot. Safe to drop once that has run everywhere.
 CREATE TABLE IF NOT EXISTS follows (
   follower_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   followee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -330,3 +350,5 @@ CREATE INDEX IF NOT EXISTS idx_notifications_user  ON notifications(user_id, rea
 CREATE INDEX IF NOT EXISTS idx_promotions_venue    ON promotions(venue_id, active, starts_at, ends_at);
 CREATE INDEX IF NOT EXISTS idx_reports_status      ON reports(status, severity, created_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_user       ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_friendships_req      ON friendships(requester_id, status);
+CREATE INDEX IF NOT EXISTS idx_friendships_addr     ON friendships(addressee_id, status);

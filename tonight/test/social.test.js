@@ -193,20 +193,30 @@ describe('Blocking', () => {
     assert.ok(!bSees.includes('ann was here'));
   });
 
-  test('drops the follow edge in both directions', async () => {
+  test('severs the friendship in both directions', async () => {
     const a = await signIn(server.base);
     const b = await signIn(server.base);
-    await a.client.post('/api/follows', { user_id: b.id });
-    await b.client.post('/api/follows', { user_id: a.id });
+    await a.client.post('/api/friends/requests', { user_id: b.id });
+    const req = (await b.client.get('/api/friends/requests')).body.incoming[0];
+    await b.client.post(`/api/friends/requests/${req.request_id}/respond`, { action: 'accept' });
 
     await a.client.post('/api/blocks', { user_id: b.id });
 
     const edges = get(
-      `SELECT COUNT(*) AS n FROM follows
-        WHERE (follower_id = :a AND followee_id = :b) OR (follower_id = :b AND followee_id = :a)`,
+      `SELECT COUNT(*) AS n FROM friendships
+        WHERE (requester_id = :a AND addressee_id = :b) OR (requester_id = :b AND addressee_id = :a)`,
       { a: a.id, b: b.id },
     ).n;
-    assert.equal(edges, 0);
+    assert.equal(edges, 0, 'a block must not leave a friendship standing');
+  });
+
+  test('a block also cancels a pending request', async () => {
+    const a = await signIn(server.base);
+    const b = await signIn(server.base);
+    await a.client.post('/api/friends/requests', { user_id: b.id });
+    await b.client.post('/api/blocks', { user_id: a.id });
+
+    assert.equal((await b.client.get('/api/friends/requests')).body.incoming.length, 0);
   });
 
   test('blocking yourself is refused', async () => {

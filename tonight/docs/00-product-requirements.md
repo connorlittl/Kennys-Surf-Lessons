@@ -13,6 +13,43 @@ problem. People text friends, scroll Instagram stories, check Snap Maps, and
 still guess wrong. Bars, meanwhile, have no way to know how busy they'll be
 until the door count tells them — too late to do anything about it.
 
+## 1a. The vision
+
+The app is a live queue for a neighborhood's nightlife. Two sides, each of which
+only works because the other exists.
+
+**For people going out**, the value is three things stacked:
+1. **Social hotspots** — where the crowd actually is tonight, not where a
+   directory says the good bars are.
+2. **What's on there** — venue specials, and eventually user-facing deals.
+3. **The room** — a chat for the people going to the same place on the same
+   night, so a decision turns into plans.
+
+**For venues**, the value is what they have never had before doors open:
+1. **A crowd estimate for tonight**, early enough to act on.
+2. **Authentic demand signal** — drink requests, guest feedback, what the room
+   actually wants.
+3. **A lever** — publish a special and watch the number move.
+
+The contrast that matters: a map app is a zero-energy lookup that tells you a
+bar exists and what its hours are. This is a live queue that tells you whether
+anyone is there tonight. Everything in the product should be judged against
+whether it keeps that queue current and worth checking at 7 PM.
+
+### Expansion paths (not v1, but the architecture should not block them)
+
+| Pivot | What it adds | What it needs |
+| --- | --- | --- |
+| **Map view** | The ranked list as geography — a heat map of tonight, not a pin directory | Coordinates are already stored; needs a renderer |
+| **DJ / performer profiles** | Performers get vendor accounts and book themselves into venues for specials and events | A vendor type that is not a venue, and an event↔performer link |
+| **Sports affiliation** | "The 710 is a Bears bar" — venues carry team affiliations, users see which supporters are going where | Venue tags and user team follows; the same tag mechanism serves music and category |
+| **User deals** | Offers that attach to a person, not just a venue board | Redemption tracking, which the promotion tables do not yet model |
+
+The deliberate order: **crowd first, then specials, then community.** A special
+is worthless at an empty bar, and a room is worthless with nobody in it. Each
+pivot above is a multiplier on a working crowd signal, never a substitute for
+one.
+
 ## 2. The product
 
 **Tonight** answers one question, fast:
@@ -100,9 +137,9 @@ loyalty programs, crypto, gamification beyond the leaderboard.
 Map view (coordinates stored, renderer deferred), photo messages in chat,
 demographic analytics for venues.
 
-The friend graph is **no longer deferred**: follows, a Friends tab
-(`GET /api/friends`), people search, and per-venue friend counts on the feed all
-ship. Anything gated on friendship requires a mutual follow.
+The friend graph is **no longer deferred**: friend requests with approval, a
+Friends tab (`GET /api/friends`), people search, and per-venue friend counts on
+the feed all ship.
 
 ## 6. Core flow (target: < 30 seconds)
 
@@ -130,11 +167,16 @@ Open app
    places at once.
 3. **Never broadcast location.** The platform communicates *intent* ("I'm going
    to Mavericks"), never live GPS coordinates of a person.
-4. **Density over geography.** One neighborhood that feels full beats ten that
+4. **Connection is consented, not taken.** Friendship requires approval. Nothing
+   about a person — their plans, their friends-only profile — is revealed by
+   someone merely asking. Chat is gated the same way: the room opens because you
+   said you're going, not because you found the venue.
+5. **Density over geography.** One neighborhood that feels full beats ten that
    feel empty. No expansion until the PB numbers hold.
-5. **Not a directory.** Hours and addresses exist to support tonight's decision,
-   not to be browsed.
-6. **Competition is a feature.** Venues should be able to see they are losing,
+6. **Not a directory.** Hours and addresses exist to support tonight's decision,
+   not to be browsed. If a screen would work just as well on a map app, it is
+   not carrying its weight here.
+7. **Competition is a feature.** Venues should be able to see they are losing,
    and have a lever to fix it before 10 PM.
 
 ## 8. Risks

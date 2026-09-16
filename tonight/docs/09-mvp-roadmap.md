@@ -75,10 +75,31 @@ geography.
 
 ## After product-market fit
 
-Friend graph UI ("3 friends are going"), map view, Bar of the Night, venue
-subscriptions, promoted placement, dynamic promotions ("Mavericks is #4 — $5
-drinks from 9–10 if you RSVP now"), guest lists, ticketing, richer venue
-analytics.
+In the order the vision implies — crowd first, then specials, then community.
+
+**Next (multiplies the existing crowd signal)**
+- **Map view.** The ranked list as geography. Coordinates and distance already
+  ship; this is a renderer, and it is the clearest expression of "live queue,
+  not a pin directory".
+- **Venue-side demand signal.** Drink requests and guest feedback in the room,
+  surfaced on the dashboard. This is the venue value the vision names and the
+  MVP does not yet deliver.
+- **Dynamic promotions.** "Mavericks is #4 — $5 drinks 9–10 if you RSVP now."
+  The dashboard already tells a venue it is losing; this is the lever.
+
+**Then (new participants)**
+- **DJ / performer profiles.** A vendor account that is not a venue, booking
+  itself into venues for events. Needs a performer entity and an event link;
+  the verification workflow generalises to it.
+- **Sports affiliation.** Venue team tags ("The 710 is a Bears bar") and user
+  team follows, so game night routes supporters to the right room. A generic
+  venue-tag table serves this, music, and category at once — worth building the
+  tag mechanism once rather than three times.
+- **User deals.** Offers attached to a person, which needs redemption tracking
+  the promotion tables do not model yet.
+
+**Later**: Bar of the Night, venue subscriptions, promoted placement, guest
+lists, ticketing, richer analytics.
 
 ## Explicitly not on this roadmap
 

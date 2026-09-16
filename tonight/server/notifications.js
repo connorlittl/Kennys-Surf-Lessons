@@ -7,6 +7,8 @@ import { publish, T } from './realtime.js';
 import { serializeNotification } from './serialize.js';
 
 const PREFERENCE_COLUMN = {
+  // friend_request is transactional — someone is waiting on an answer — so it
+  // is deliberately absent and always delivered.
   venue_milestone: 'notify_trending',
   trending_venue: 'notify_trending',
   promotion: 'notify_promotions',
@@ -132,19 +134,22 @@ export function notifyPromotion(venue, promotion, audience, nightDate) {
   });
 }
 
-export function notifyFollowersOfRsvp(user, venue, nightDate) {
-  const followers = all(
-    `SELECT f.follower_id AS user_id
-       FROM follows f
+export function notifyFriendsOfRsvp(user, venue, nightDate) {
+  // Accepted friendships only, and only if this user shares their plans at all.
+  const friends = all(
+    `SELECT CASE WHEN f.requester_id = :uid THEN f.addressee_id ELSE f.requester_id END AS user_id
+       FROM friendships f
        JOIN privacy_settings p ON p.user_id = :uid
-      WHERE f.followee_id = :uid AND p.rsvp_visibility <> 'nobody'`,
+      WHERE f.status = 'accepted'
+        AND (f.requester_id = :uid OR f.addressee_id = :uid)
+        AND p.rsvp_visibility <> 'nobody'`,
     { uid: user.id },
   ).map((r) => r.user_id);
 
-  if (!followers.length) return 0;
+  if (!friends.length) return 0;
   return emit({
     type: 'friend_rsvp',
-    userIds: followers,
+    userIds: friends,
     title: `👥 ${user.first_name} is going to ${venue.name}`,
     body: null,
     data: { user_id: user.id },

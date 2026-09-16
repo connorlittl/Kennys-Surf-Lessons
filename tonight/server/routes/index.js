@@ -48,10 +48,13 @@ export default [
   ['PATCH',  '/api/me',                     social.updateProfile],
   ['PATCH',  '/api/me/privacy',             social.updatePrivacy],
 
-  ['POST',   '/api/follows',                social.follow],
-  ['DELETE', '/api/follows',                social.unfollow],
-  ['GET',    '/api/friends',                social.listFriends],
-  ['GET',    '/api/friends/tonight',        social.friendsTonight],
+  // Friendship is mutual and approved: request -> accept -> friends.
+  ['POST',   '/api/friends/requests',             social.requestFriend],
+  ['GET',    '/api/friends/requests',             social.listRequests],
+  ['POST',   '/api/friends/requests/:id/respond', social.respondToFriendRequest],
+  ['DELETE', '/api/friends',                      social.removeFriend],
+  ['GET',    '/api/friends',                      social.listFriends],
+  ['GET',    '/api/friends/tonight',              social.friendsTonight],
   // The literal route must precede the :id pattern — the matcher takes the
   // first match, and ':id' would happily swallow "search".
   ['GET',    '/api/users/search',           social.searchUsers],

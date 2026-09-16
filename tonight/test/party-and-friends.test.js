@@ -158,52 +158,168 @@ describe('Party size', () => {
   });
 });
 
-describe('Friends', () => {
-  test('lists who you follow and whether it is mutual', async () => {
-    const me = await signIn(server.base, { first_name: 'Ana' });
-    const oneWay = await signIn(server.base, { first_name: 'Bo' });
-    const bothWays = await signIn(server.base, { first_name: 'Cy' });
+describe('Friend requests', () => {
+  // Helper: the full request -> accept handshake.
+  async function befriend(a, b) {
+    await a.client.post('/api/friends/requests', { user_id: b.id });
+    const req = (await b.client.get('/api/friends/requests')).body.incoming
+      .find((r) => r.user.id === a.id);
+    await b.client.post(`/api/friends/requests/${req.request_id}/respond`, { action: 'accept' });
+    return req.request_id;
+  }
 
-    await me.client.post('/api/follows', { user_id: oneWay.id });
-    await me.client.post('/api/follows', { user_id: bothWays.id });
-    await bothWays.client.post('/api/follows', { user_id: me.id });
+  test('a request stays pending until the other person accepts', async () => {
+    const asker = await signIn(server.base, { first_name: 'Asker' });
+    const target = await signIn(server.base, { first_name: 'Target' });
 
-    const res = await me.client.get('/api/friends');
-    assert.equal(res.body.count, 2);
-    assert.equal(res.body.friends.find((f) => f.id === oneWay.id).mutual, false);
-    assert.equal(res.body.friends.find((f) => f.id === bothWays.id).mutual, true);
+    const sent = await asker.client.post('/api/friends/requests', { user_id: target.id });
+    assert.equal(sent.status, 201);
+    assert.equal(sent.body.relationship, 'requested');
+
+    assert.equal((await asker.client.get('/api/friends')).body.count, 0,
+      'requesting is not befriending');
+    assert.equal((await target.client.get('/api/friends')).body.count, 0);
+
+    const queue = await target.client.get('/api/friends/requests');
+    assert.equal(queue.body.incoming.length, 1);
+    assert.equal(queue.body.incoming[0].user.id, asker.id);
+    assert.equal((await asker.client.get('/api/friends/requests')).body.outgoing.length, 1);
+  });
+
+  test('accepting makes them friends, both ways', async () => {
+    const a = await signIn(server.base);
+    const b = await signIn(server.base);
+    await befriend(a, b);
+
+    assert.equal((await a.client.get('/api/friends')).body.count, 1);
+    assert.equal((await b.client.get('/api/friends')).body.count, 1,
+      'friendship is symmetric once accepted');
+  });
+
+  test('declining leaves them not-friends and clears the queue', async () => {
+    const asker = await signIn(server.base);
+    const target = await signIn(server.base);
+    await asker.client.post('/api/friends/requests', { user_id: target.id });
+    const req = (await target.client.get('/api/friends/requests')).body.incoming[0];
+
+    const res = await target.client.post(`/api/friends/requests/${req.request_id}/respond`, { action: 'decline' });
+    assert.equal(res.body.relationship, 'none');
+    assert.equal((await target.client.get('/api/friends')).body.count, 0);
+    assert.equal((await target.client.get('/api/friends/requests')).body.incoming.length, 0);
+  });
+
+  test('crossed requests resolve to a friendship', async () => {
+    const a = await signIn(server.base);
+    const b = await signIn(server.base);
+    await a.client.post('/api/friends/requests', { user_id: b.id });
+    const res = await b.client.post('/api/friends/requests', { user_id: a.id });
+
+    assert.equal(res.body.relationship, 'friends');
+    assert.equal(res.body.auto_accepted, true, 'both sides asked — nothing left to approve');
+    assert.equal((await a.client.get('/api/friends')).body.count, 1);
+  });
+
+  test('only the addressee can accept a request', async () => {
+    const asker = await signIn(server.base);
+    const target = await signIn(server.base);
+    const bystander = await signIn(server.base);
+    await asker.client.post('/api/friends/requests', { user_id: target.id });
+    const req = (await target.client.get('/api/friends/requests')).body.incoming[0];
+
+    const hijack = await bystander.client.post(`/api/friends/requests/${req.request_id}/respond`, { action: 'accept' });
+    assert.equal(hijack.status, 404);
+    const selfAccept = await asker.client.post(`/api/friends/requests/${req.request_id}/respond`, { action: 'accept' });
+    assert.equal(selfAccept.status, 404, 'you cannot approve your own request');
+  });
+
+  test('re-sending a pending request does not duplicate it', async () => {
+    const a = await signIn(server.base);
+    const b = await signIn(server.base);
+    await a.client.post('/api/friends/requests', { user_id: b.id });
+    await a.client.post('/api/friends/requests', { user_id: b.id });
+
+    assert.equal((await b.client.get('/api/friends/requests')).body.incoming.length, 1);
+  });
+
+  test('you can withdraw a request you sent', async () => {
+    const a = await signIn(server.base);
+    const b = await signIn(server.base);
+    await a.client.post('/api/friends/requests', { user_id: b.id });
+    await a.client.del('/api/friends', { user_id: b.id });
+
+    assert.equal((await b.client.get('/api/friends/requests')).body.incoming.length, 0);
+  });
+
+  test('unfriending removes them from both sides', async () => {
+    const a = await signIn(server.base);
+    const b = await signIn(server.base);
+    await befriend(a, b);
+    await a.client.del('/api/friends', { user_id: b.id });
+
+    assert.equal((await a.client.get('/api/friends')).body.count, 0);
+    assert.equal((await b.client.get('/api/friends')).body.count, 0);
+  });
+
+  test('you cannot friend yourself', async () => {
+    const { client, id } = await signIn(server.base);
+    assert.equal((await client.post('/api/friends/requests', { user_id: id })).status, 400);
+  });
+
+  test('a blocked account cannot send you a request', async () => {
+    const me = await signIn(server.base);
+    const blocked = await signIn(server.base);
+    await me.client.post('/api/blocks', { user_id: blocked.id });
+
+    const res = await blocked.client.post('/api/friends/requests', { user_id: me.id });
+    assert.equal(res.status, 404, 'a block hides you entirely');
+  });
+
+  test('the addressee is notified, the decliner stays silent', async () => {
+    const asker = await signIn(server.base, { first_name: 'Nadia' });
+    const target = await signIn(server.base);
+    await asker.client.post('/api/friends/requests', { user_id: target.id });
+
+    const inbox = await target.client.get('/api/notifications');
+    assert.ok(inbox.body.notifications.some((n) => n.type === 'friend_request'));
+
+    const req = (await target.client.get('/api/friends/requests')).body.incoming[0];
+    await target.client.post(`/api/friends/requests/${req.request_id}/respond`, { action: 'decline' });
+
+    const askerInbox = await asker.client.get('/api/notifications');
+    assert.ok(!askerInbox.body.notifications.some((n) => n.title.includes('declin')),
+      'a decline is not announced to the person who was declined');
   });
 
   test('shows where a friend is going tonight', async () => {
     const me = await signIn(server.base);
     const friend = await signIn(server.base, { first_name: 'Dee' });
-    await me.client.post('/api/follows', { user_id: friend.id });
+    await befriend(me, friend);
     await friend.client.post('/api/rsvps', { venue_id: 1 });
 
-    const res = await me.client.get('/api/friends');
-    const entry = res.body.friends.find((f) => f.id === friend.id);
+    const entry = (await me.client.get('/api/friends')).body.friends.find((f) => f.id === friend.id);
     assert.equal(entry.tonight?.venue_id, 1);
   });
 
-  test('the feed carries a friend count per card', async () => {
+  test('the feed counts only accepted friends', async () => {
     const me = await signIn(server.base);
-    const a = await signIn(server.base);
-    const b = await signIn(server.base);
-    await me.client.post('/api/follows', { user_id: a.id });
-    await me.client.post('/api/follows', { user_id: b.id });
-    await a.client.post('/api/rsvps', { venue_id: 2 });
-    await b.client.post('/api/rsvps', { venue_id: 2 });
+    const accepted = await signIn(server.base);
+    const pendingOnly = await signIn(server.base);
+
+    await befriend(me, accepted);
+    await me.client.post('/api/friends/requests', { user_id: pendingOnly.id });   // never accepted
+
+    await accepted.client.post('/api/rsvps', { venue_id: 2 });
+    await pendingOnly.client.post('/api/rsvps', { venue_id: 2 });
 
     const feed = (await me.client.get('/api/feed?neighborhood=pacific-beach')).body;
     const card = feed.venues.find((v) => v.id === 2);
-    assert.equal(card.friends_going, 2);
-    assert.equal(card.friends.length, 2);
+    assert.equal(card.friends_going, 1, 'a pending request is not a friend');
   });
 
-  test('a blocked account never counts as a friend going', async () => {
+  test('a blocked friend never counts as going', async () => {
     const me = await signIn(server.base);
     const blocked = await signIn(server.base);
-    await me.client.post('/api/follows', { user_id: blocked.id });
+    await befriend(me, blocked);
     await blocked.client.post('/api/rsvps', { venue_id: 3 });
     await me.client.post('/api/blocks', { user_id: blocked.id });
 
@@ -211,10 +327,10 @@ describe('Friends', () => {
     assert.equal(feed.venues.find((v) => v.id === 3).friends_going, 0);
   });
 
-  test('rsvp_visibility=nobody keeps a friend out of the friend count', async () => {
+  test('rsvp_visibility=nobody hides a friend from the friend list', async () => {
     const me = await signIn(server.base);
     const private_ = await signIn(server.base);
-    await me.client.post('/api/follows', { user_id: private_.id });
+    await befriend(me, private_);
     await private_.client.patch('/api/me/privacy', { rsvp_visibility: 'nobody' });
     await private_.client.post('/api/rsvps', { venue_id: 4 });
 
@@ -222,23 +338,28 @@ describe('Friends', () => {
     assert.ok(!friends.venues.some((v) => v.friends.some((f) => f.id === private_.id)));
   });
 
-  test('rsvp_visibility=friends needs the follow to go BOTH ways', async () => {
+  test('rsvp_visibility=friends reveals nothing while a request is only pending', async () => {
     const target = await signIn(server.base);
     await target.client.patch('/api/me/privacy', {
       profile_visibility: 'everyone', rsvp_visibility: 'friends',
     });
     await target.client.post('/api/rsvps', { venue_id: 1 });
 
-    // One-way follower: tapping Add must not reveal anyone's plans.
-    const stalker = await signIn(server.base);
-    await stalker.client.post('/api/follows', { user_id: target.id });
-    const hidden = await stalker.client.get(`/api/users/${target.id}`);
-    assert.equal(hidden.body.user.tonight, null, 'a one-way follow reveals nothing');
+    const asker = await signIn(server.base);
+    await asker.client.post('/api/friends/requests', { user_id: target.id });
 
-    // Once the target follows back, they are actually friends.
-    await target.client.post('/api/follows', { user_id: stalker.id });
-    const shown = await stalker.client.get(`/api/users/${target.id}`);
-    assert.equal(shown.body.user.tonight?.[0]?.id, 1);
+    const pending = await asker.client.get(`/api/users/${target.id}`);
+    assert.equal(pending.body.user.tonight, null, 'asking is not being approved');
+    assert.equal(pending.body.user.relationship, 'requested');
+
+    // Approve it, and only then do the plans show.
+    const req = (await target.client.get('/api/friends/requests')).body.incoming
+      .find((r) => r.user.id === asker.id);
+    await target.client.post(`/api/friends/requests/${req.request_id}/respond`, { action: 'accept' });
+
+    const after = await asker.client.get(`/api/users/${target.id}`);
+    assert.equal(after.body.user.relationship, 'friends');
+    assert.equal(after.body.user.tonight?.[0]?.id, 1);
   });
 });
 
@@ -293,13 +414,21 @@ describe('People search', () => {
     }
   });
 
-  test('reports whether you already follow each result', async () => {
+  test('reports the relationship state on each result', async () => {
     const me = await signIn(server.base);
     const other = await signIn(server.base, { first_name: 'Xiomara' });
+    const find = async () => (await me.client.get('/api/users/search?q=xio')).body.users
+      .find((u) => u.id === other.id);
 
-    assert.equal((await me.client.get('/api/users/search?q=xio')).body.users[0].following, false);
-    await me.client.post('/api/follows', { user_id: other.id });
-    assert.equal((await me.client.get('/api/users/search?q=xio')).body.users[0].following, true);
+    assert.equal((await find()).relationship, 'none');
+
+    await me.client.post('/api/friends/requests', { user_id: other.id });
+    assert.equal((await find()).relationship, 'requested');
+
+    const req = (await other.client.get('/api/friends/requests')).body.incoming
+      .find((r) => r.user.id === me.id);
+    await other.client.post(`/api/friends/requests/${req.request_id}/respond`, { action: 'accept' });
+    assert.equal((await find()).relationship, 'friends');
   });
 
   test('requires a signed-in account', async () => {
