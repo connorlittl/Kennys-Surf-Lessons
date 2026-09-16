@@ -184,6 +184,9 @@ CREATE TABLE IF NOT EXISTS venue_events (
 );
 
 -- ── RSVPs ─────────────────────────────────────────────────────────────────
+-- One row per user per venue per night. A row is a PARTY, not a person:
+-- `guests` is how many people the user is bringing, so the row's headcount is
+-- 1 + guests. Venue counts sum headcount; the north-star metric counts rows.
 CREATE TABLE IF NOT EXISTS rsvps (
   id          INTEGER PRIMARY KEY,
   user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -191,6 +194,9 @@ CREATE TABLE IF NOT EXISTS rsvps (
   night_date  TEXT NOT NULL,                        -- YYYY-MM-DD, venue-local
   status      TEXT NOT NULL DEFAULT 'going'
                 CHECK (status IN ('going','not_going')),
+  guests      INTEGER NOT NULL DEFAULT 0
+                CHECK (guests BETWEEN 0 AND 5),     -- capped: see MAX_GUESTS
+  guests_plus INTEGER NOT NULL DEFAULT 0,           -- display only: "5+" vs "+5"
   source      TEXT NOT NULL DEFAULT 'app',
   created_at  TEXT NOT NULL,
   updated_at  TEXT NOT NULL,

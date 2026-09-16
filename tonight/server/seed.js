@@ -196,7 +196,10 @@ function seed({ reset = false } = {}) {
       const dayFactor = night.night_date === tonight ? 1 : 0.55;
       for (const venue of venues) {
         const base = weights[venue.slug] ?? (venue.hood === 'pacific-beach' ? 9 : 55);
-        const count = Math.max(1, Math.round(base * dayFactor * (0.8 + Math.random() * 0.4)));
+        // `base` is a HEADCOUNT target. Parties average ~1.8 people under the
+        // guest distribution below, so create proportionally fewer rows.
+        const AVG_PARTY = 1.8;
+        const count = Math.max(1, Math.round((base * dayFactor * (0.8 + Math.random() * 0.4)) / AVG_PARTY));
         for (let i = 0; i < count; i++) {
           const userId = crowd[cursor++ % crowd.length];
           // Spread creation times across the evening so the 60-minute velocity
@@ -207,10 +210,15 @@ function seed({ reset = false } = {}) {
             ? Math.floor(Math.random() * 58)
             : 60 + Math.floor(Math.random() * 60 * 9);
           const createdAt = new Date(Date.now() - minutesBack * 60_000).toISOString();
+          // Most people go out in a group, so most RSVPs bring someone. The
+          // skew here (about 55% solo) keeps headcount ahead of party count
+          // without letting a handful of big parties carry a venue.
+          const roll = Math.random();
+          const guests = roll < 0.55 ? 0 : roll < 0.8 ? 1 : roll < 0.92 ? 2 : roll < 0.98 ? 3 : 5;
           run(
-            `INSERT OR IGNORE INTO rsvps (user_id, venue_id, night_date, status, created_at, updated_at)
-             VALUES (:uid, :vid, :night, 'going', :at, :at)`,
-            { uid: userId, vid: venue.id, night: night.night_date, at: createdAt },
+            `INSERT OR IGNORE INTO rsvps (user_id, venue_id, night_date, status, guests, guests_plus, created_at, updated_at)
+             VALUES (:uid, :vid, :night, 'going', :guests, :plus, :at, :at)`,
+            { uid: userId, vid: venue.id, night: night.night_date, guests, plus: guests === 5, at: createdAt },
           );
         }
       }
@@ -277,15 +285,22 @@ function seed({ reset = false } = {}) {
   const venueCount = get(`SELECT COUNT(*) AS n FROM venues`).n;
   const userCount = get(`SELECT COUNT(*) AS n FROM users`).n;
   const rsvpCount = get(`SELECT COUNT(*) AS n FROM rsvps WHERE status = 'going'`).n;
+  const headcount = get(
+    `SELECT COALESCE(SUM(1 + guests), 0) AS n FROM rsvps WHERE status = 'going'`).n;
   const top = all(
-    `SELECT v.name, COUNT(r.id) AS going FROM venues v
+    `SELECT v.name,
+            COALESCE(SUM(CASE WHEN r.id IS NULL THEN 0 ELSE 1 + r.guests END), 0) AS going,
+            COUNT(r.id) AS parties
+       FROM venues v
        LEFT JOIN rsvps r ON r.venue_id = v.id AND r.night_date = :night AND r.status = 'going'
       GROUP BY v.id ORDER BY going DESC LIMIT 5`, { night: tonight },
   );
 
-  console.log(`\n  Seeded ${venueCount} venues, ${userCount} users, ${rsvpCount} RSVPs.`);
+  console.log(`\n  Seeded ${venueCount} venues, ${userCount} users, ${rsvpCount} parties / ${headcount} people.`);
   console.log(`  Tonight (${tonight}):`);
-  for (const row of top) console.log(`    ${row.name.padEnd(20)} ${row.going} going`);
+  for (const row of top) {
+    console.log(`    ${row.name.padEnd(20)} ${String(row.going).padStart(4)} going  (${row.parties} parties)`);
+  }
   console.log(`\n  Demo logins`);
   console.log(`    user   connor@example.com / tonight-demo-1`);
   console.log(`    venue  owner@mavericks.example / venue-password-1`);

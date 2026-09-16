@@ -3,6 +3,14 @@
 Canonical DDL lives in [`../server/schema.sql`](../server/schema.sql) and is
 applied on boot. This document explains the shape and the reasoning.
 
+## Migrations
+
+`schema.sql` is applied on every boot with `CREATE TABLE IF NOT EXISTS`, which
+covers new installs but never alters a table that already exists. `migrate()` in
+`server/db.js` carries the additive column changes for databases already on
+disk; each entry checks `PRAGMA table_info` first, so running it repeatedly is
+safe.
+
 ## Engine choice
 
 MVP runs on **SQLite** (`node:sqlite`, WAL mode) — a single neighborhood's
@@ -92,8 +100,28 @@ UNIQUE (user_id, venue_id, night_date)
 audit trail and letting the venue dashboard show churn. Counts always filter on
 `status='going'`.
 
-Users may RSVP to more than one venue in a night (bar crawls are real). Ranking
-counts distinct users per venue, so this never double-counts within a venue.
+**A row is a party, not a person.** `guests` is how many people the user is
+bringing, so the row contributes `1 + guests` to a venue's count. Every number
+the product shows — feed, venue page, leaderboard, dashboard, admin — is that
+**headcount**, because a bar plans against bodies arriving, not against how many
+of them installed the app. `parties` (the row count) is reported alongside it on
+the venue dashboard: 180 groups totalling 327 people is a different night from
+327 solo arrivals, and a venue needs to tell them apart.
+
+`guests` is self-reported and unverifiable, so it is **capped at 5**
+(`MAX_GUESTS`). "5+" in the UI stores `guests = 5` with `guests_plus = 1`; the
+label reads "5+" but the count never credits more than 6 people to one account.
+That bound is the entire defence against a single user inflating a venue.
+
+**One venue per night.** "Where are you going tonight" has one answer, so
+RSVPing somewhere new flips the previous venue's row to `not_going` in the same
+transaction and both counts are broadcast. The `UNIQUE` index prevents a double
+tap becoming two parties at one venue; this rule prevents one account sitting in
+three venues' counts at once. Different nights are independent — the limit is
+per night, not per user.
+
+The north-star metric (weekly active RSVPs) counts **distinct users**, so it is
+unaffected by party sizes.
 
 ### `chats` / `chat_messages`
 One chat row per `(venue_id, night_date)` — Friday's Mavericks room and
@@ -113,8 +141,14 @@ dashboard's engagement number.
 append-only audit log of every admin decision with the acting admin's id.
 
 ### `follows`
-The friend graph. The schema and API ship in MVP; the "3 friends are going" UI
-is MVP+ — building the edges early means the feature is a query, not a migration.
+The friend graph, and a first-class part of the product: the feed carries a
+`friends_going` count per venue, and `GET /api/friends` backs the Friends tab.
+
+Follows are **one-way and need no approval**, which is what makes "Add" a single
+tap. That has a consequence worth stating plainly: anything gated on *friendship*
+requires a **mutual** follow, because otherwise anyone could see your plans just
+by tapping Add. `rsvp_visibility = 'friends'` therefore checks both directions
+(`areMutual()` in `server/routes/social.js`), not one.
 
 ## Indexes that matter
 
@@ -130,8 +164,10 @@ CREATE INDEX idx_notifications_user  ON notifications(user_id, read_at, created_
 The ranking query for a neighborhood/night is a single indexed aggregate:
 
 ```sql
-SELECT v.id, COUNT(r.id) AS going,
-       SUM(CASE WHEN r.created_at >= :hour_ago THEN 1 ELSE 0 END) AS last_hour
+SELECT v.id,
+       COALESCE(SUM(CASE WHEN r.id IS NULL THEN 0 ELSE 1 + r.guests END), 0) AS going,
+       COUNT(r.id) AS parties,
+       COALESCE(SUM(CASE WHEN r.created_at >= :hour_ago THEN 1 + r.guests ELSE 0 END), 0) AS last_hour
 FROM venues v
 LEFT JOIN rsvps r
        ON r.venue_id = v.id AND r.night_date = :night AND r.status = 'going'
@@ -139,6 +175,9 @@ WHERE v.neighborhood_id = :nid AND v.status = 'active'
 GROUP BY v.id
 ORDER BY going DESC, last_hour DESC, v.name ASC;
 ```
+
+Velocity is headcount too, so a party of four arriving counts as four people in
+the last hour — the HOT badge tracks bodies, consistent with the number above it.
 
 ## Retention
 

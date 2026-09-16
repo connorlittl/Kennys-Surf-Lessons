@@ -30,7 +30,15 @@ export async function overview(ctx) {
       ),
     },
     rsvps: {
-      tonight: scalar(`SELECT COUNT(*) AS n FROM rsvps WHERE night_date = :night AND status = 'going'`, { night }),
+      // Headcount is what a venue plans against; parties is what the platform
+      // actually has accounts for. Both are reported, never conflated.
+      tonight: scalar(
+        `SELECT COALESCE(SUM(1 + guests), 0) AS n FROM rsvps WHERE night_date = :night AND status = 'going'`,
+        { night },
+      ),
+      parties_tonight: scalar(
+        `SELECT COUNT(*) AS n FROM rsvps WHERE night_date = :night AND status = 'going'`, { night },
+      ),
       last_24h: scalar(`SELECT COUNT(*) AS n FROM rsvps WHERE created_at >= :since`, { since: dayAgo }),
       per_active_user: rsvpsPerActiveUser(weekAgo),
     },
@@ -55,7 +63,8 @@ export async function overview(ctx) {
       pending_claims: scalar(`SELECT COUNT(*) AS n FROM venue_claims WHERE status = 'pending'`),
     },
     markets: all(
-      `SELECT n.name AS neighborhood, c.name AS city, COUNT(r.id) AS going
+      `SELECT n.name AS neighborhood, c.name AS city,
+              COALESCE(SUM(CASE WHEN r.id IS NULL THEN 0 ELSE 1 + r.guests END), 0) AS going
          FROM neighborhoods n
          JOIN cities c ON c.id = n.city_id
          LEFT JOIN venues v ON v.neighborhood_id = n.id

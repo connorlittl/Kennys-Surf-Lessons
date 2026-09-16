@@ -47,10 +47,15 @@ export default [
   // Profiles, privacy, social graph, safety
   ['PATCH',  '/api/me',                     social.updateProfile],
   ['PATCH',  '/api/me/privacy',             social.updatePrivacy],
-  ['GET',    '/api/users/:id',              social.userProfile],
+
   ['POST',   '/api/follows',                social.follow],
   ['DELETE', '/api/follows',                social.unfollow],
+  ['GET',    '/api/friends',                social.listFriends],
   ['GET',    '/api/friends/tonight',        social.friendsTonight],
+  // The literal route must precede the :id pattern — the matcher takes the
+  // first match, and ':id' would happily swallow "search".
+  ['GET',    '/api/users/search',           social.searchUsers],
+  ['GET',    '/api/users/:id',              social.userProfile],
   ['POST',   '/api/blocks',                 social.block],
   ['DELETE', '/api/blocks',                 social.unblock],
   ['GET',    '/api/blocks',                 social.listBlocks],

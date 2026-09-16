@@ -64,7 +64,7 @@ relational aggregates that Firestore models badly.
 ### Venues & ranking
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/feed` | **the home screen.** `?neighborhood=&night=&lat=&lng=` → ranked venues with counts, velocity, hot flag, viewer's RSVP state, live promotion |
+| GET | `/api/feed` | **the home screen.** `?neighborhood=&night=&lat=&lng=` → ranked venues with headcount, party count, velocity, hot flag, viewer's RSVP state, `friends_going`, live promotion |
 | GET | `/api/venues/:id` | detail + counts + promotions + events + hours |
 | GET | `/api/venues/:id/people` | People Going, privacy- and block-filtered |
 | GET | `/api/venues/search` | `?q=&music=&has_promo=&min_going=&sort=` |
@@ -73,9 +73,14 @@ relational aggregates that Firestore models badly.
 ### RSVP
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/rsvps` | `{venue_id, night_date}` → idempotent upsert to `going` |
-| DELETE | `/api/rsvps` | `{venue_id, night_date}` → flips to `not_going` |
-| GET | `/api/rsvps/mine` | the user's upcoming nights |
+| POST | `/api/rsvps` | `{venue_id, night_date, guests, guests_plus}` → idempotent upsert to `going`. Moves the user off any other venue that night and returns `switched_from`. |
+| DELETE | `/api/rsvps` | `{venue_id, night_date}` → flips to `not_going`, zeroes guests |
+| GET | `/api/rsvps/mine` | the user's upcoming nights, with party size |
+
+`guests` is capped at `MAX_GUESTS` (5); `guests_plus` renders as "5+" and still
+credits exactly 6 people. Counts returned anywhere in the API are **headcount**
+(`SUM(1 + guests)`), never row counts — see
+[the schema doc](03-database-schema.md#rsvps).
 
 ### Chat
 | Method | Path | Notes |
@@ -92,8 +97,16 @@ relational aggregates that Firestore models badly.
 | PATCH | `/api/me` | profile fields |
 | PATCH | `/api/me/privacy` | privacy + notification settings |
 | POST | `/api/blocks` / DELETE | block / unblock |
-| POST | `/api/follows` / DELETE | friend graph |
+| GET | `/api/blocks` | who you have blocked |
+| POST | `/api/follows` / DELETE | follow / unfollow (one-way, no approval) |
+| GET | `/api/friends` | the Friends tab: who you follow, `mutual`, where they're going |
+| GET | `/api/friends/tonight` | grouped by venue — "3 friends are going" |
+| GET | `/api/users/search?q=` | people search for Add-friends. Min 2 characters, excludes hidden profiles and blocks either way, never returns a contact detail. |
 | POST | `/api/reports` | `{target_type, target_id, reason, details}` |
+
+**Route order matters**: `/api/users/search` is registered *before*
+`/api/users/:id`. The matcher takes the first match, and `:id` would otherwise
+swallow `search`.
 
 ### Notifications
 | Method | Path | Notes |

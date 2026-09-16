@@ -76,7 +76,8 @@ Trust, safety, and venue-verification operations.
 3. Location: GPS-assisted or manual neighborhood selection
 4. Venue directory with geographic hierarchy (country → region → city → neighborhood → venue)
 5. Night selection (rolling 7-day strip)
-6. `I'm Going` RSVP, one row per user × venue × night
+6. `I'm Going` RSVP with party size, one row per user × venue × night, one
+   venue per night (RSVPing elsewhere moves you)
 7. Live RSVP counts pushed to open clients
 8. Venue ranking by RSVP count within a neighborhood
 9. Trending / "hot" detection from 60-minute RSVP velocity
@@ -96,9 +97,12 @@ reservations, ride-share integration, a general social feed, AI features,
 loyalty programs, crypto, gamification beyond the leaderboard.
 
 ### Deferred to MVP+
-Friend graph and "3 friends are going" (schema included, UI deferred), map view
-(coordinates stored, renderer deferred), photo messages in chat, demographic
-analytics for venues.
+Map view (coordinates stored, renderer deferred), photo messages in chat,
+demographic analytics for venues.
+
+The friend graph is **no longer deferred**: follows, a Friends tab
+(`GET /api/friends`), people search, and per-venue friend counts on the feed all
+ship. Anything gated on friendship requires a mutual follow.
 
 ## 6. Core flow (target: < 30 seconds)
 
@@ -119,7 +123,11 @@ Open app
 1. **One question, one screen.** The home screen answers "where is everyone
    going tonight" without scrolling, tapping, or filtering.
 2. **The count is the product.** Anything that makes the count less trustworthy
-   (bots, stale RSVPs, inflated venue self-RSVPs) is a P0 bug.
+   (bots, stale RSVPs, inflated venue self-RSVPs) is a P0 bug. The number is a
+   **headcount** — a user RSVPs for their party ("+2"), because a bar plans
+   against bodies. Guests are capped at 5 per account and a user holds one venue
+   per night, so no single account can move a venue much or be counted in two
+   places at once.
 3. **Never broadcast location.** The platform communicates *intent* ("I'm going
    to Mavericks"), never live GPS coordinates of a person.
 4. **Density over geography.** One neighborhood that feels full beats ten that

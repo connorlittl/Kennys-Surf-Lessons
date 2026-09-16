@@ -6,7 +6,7 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { requireUser, requireActiveUser, requireVerifiedUser } from '../auth.js';
 import {
   serializeSelf, serializePublicUser, serializePrivacy,
-  canViewProfile, isBlockedEitherWay,
+  canViewProfile, isBlockedEitherWay, blockedIdsFor,
 } from '../serialize.js';
 
 export async function updateProfile(ctx) {
@@ -87,8 +87,11 @@ export async function userProfile(ctx) {
   // "Tonight: Mavericks ✓" — shown only when the target's RSVP visibility allows.
   const privacy = get(`SELECT * FROM privacy_settings WHERE user_id = :id`, { id: target.id });
   let tonight = null;
+  // 'friends' requires a MUTUAL follow. Follows are one-way and need no
+  // approval, so accepting a one-way edge here would let anyone see your plans
+  // just by tapping Add.
   const showRsvp = privacy?.rsvp_visibility === 'everyone' ||
-    (privacy?.rsvp_visibility === 'friends' && viewer && isFollowing(viewer.id, target.id)) ||
+    (privacy?.rsvp_visibility === 'friends' && viewer && areMutual(viewer.id, target.id)) ||
     (viewer && viewer.id === target.id);
 
   if (showRsvp) {
@@ -131,32 +134,127 @@ export async function unfollow(ctx) {
   return { following: false, user_id: input.user_id };
 }
 
+/**
+ * venueId -> friends going there that night, honouring each friend's RSVP
+ * visibility. Used by the feed for "3 friends going" and by the Friends tab.
+ */
+export function friendsGoingByVenue(userId, nightDate) {
+  const byVenue = new Map();
+  if (!userId) return byVenue;
+
+  const rows = all(
+    `SELECT v.id AS venue_id, v.name AS venue_name,
+            u.id AS user_id, u.first_name, u.profile_photo_url,
+            p.rsvp_visibility,
+            EXISTS (SELECT 1 FROM follows b
+                     WHERE b.follower_id = f.followee_id AND b.followee_id = :uid) AS mutual
+       FROM follows f
+       JOIN rsvps r ON r.user_id = f.followee_id AND r.night_date = :night AND r.status = 'going'
+       JOIN users u ON u.id = f.followee_id AND u.status = 'active'
+       JOIN venues v ON v.id = r.venue_id AND v.status = 'active'
+       JOIN privacy_settings p ON p.user_id = u.id AND p.rsvp_visibility <> 'nobody'
+      WHERE f.follower_id = :uid
+      ORDER BY v.name, u.first_name`,
+    { uid: userId, night: nightDate },
+  );
+
+  const blocked = blockedIdsFor(userId);
+  for (const row of rows) {
+    if (blocked.has(row.user_id)) continue;
+    // 'friends' visibility needs the follow to go both ways.
+    if (row.rsvp_visibility === 'friends' && !row.mutual) continue;
+    if (!byVenue.has(row.venue_id)) byVenue.set(row.venue_id, []);
+    byVenue.get(row.venue_id).push({
+      id: row.user_id, first_name: row.first_name,
+      profile_photo_url: row.profile_photo_url, mutual: Boolean(row.mutual),
+    });
+  }
+  return byVenue;
+}
+
 /** Friends going out tonight — the data behind "3 friends are going". */
 export async function friendsTonight(ctx) {
   const user = requireUser(ctx);
   const night = ctx.query.night || nightDateFor();
+  const byVenue = friendsGoingByVenue(user.id, night);
+
+  const venues = [...byVenue.entries()].map(([venueId, friends]) => ({
+    venue_id: venueId,
+    venue_name: get(`SELECT name FROM venues WHERE id = :id`, { id: venueId })?.name ?? null,
+    friends,
+  }));
+  return { night_date: night, venues };
+}
+
+/** The Friends tab's own list: who you follow, and whether it is mutual. */
+export async function listFriends(ctx) {
+  const user = requireUser(ctx);
+  const night = ctx.query.night || nightDateFor();
+
   const rows = all(
-    `SELECT v.id AS venue_id, v.name AS venue_name, u.id AS user_id, u.first_name, u.profile_photo_url
+    `SELECT u.id, u.first_name, u.date_of_birth, u.profile_photo_url, f.created_at,
+            EXISTS (SELECT 1 FROM follows b
+                     WHERE b.follower_id = u.id AND b.followee_id = :uid) AS mutual
        FROM follows f
-       JOIN rsvps r ON r.user_id = f.followee_id AND r.night_date = :night AND r.status = 'going'
        JOIN users u ON u.id = f.followee_id AND u.status = 'active'
-       JOIN venues v ON v.id = r.venue_id
-       JOIN privacy_settings p ON p.user_id = u.id AND p.rsvp_visibility <> 'nobody'
       WHERE f.follower_id = :uid
-      ORDER BY v.name`,
-    { uid: user.id, night },
+      ORDER BY u.first_name`,
+    { uid: user.id },
   );
 
-  const byVenue = new Map();
-  for (const row of rows) {
-    if (!byVenue.has(row.venue_id)) {
-      byVenue.set(row.venue_id, { venue_id: row.venue_id, venue_name: row.venue_name, friends: [] });
-    }
-    byVenue.get(row.venue_id).friends.push({
-      id: row.user_id, first_name: row.first_name, profile_photo_url: row.profile_photo_url,
-    });
-  }
-  return { night_date: night, venues: [...byVenue.values()] };
+  const blocked = blockedIdsFor(user.id);
+  const going = friendsGoingByVenue(user.id, night);
+  const venueOf = new Map();
+  for (const [venueId, friends] of going) for (const f of friends) venueOf.set(f.id, venueId);
+
+  const friends = rows.filter((r) => !blocked.has(r.id)).map((r) => {
+    const venueId = venueOf.get(r.id) ?? null;
+    return {
+      ...serializePublicUser(r, user),
+      mutual: Boolean(r.mutual),
+      followed_at: r.created_at,
+      tonight: venueId
+        ? { venue_id: venueId, venue_name: get(`SELECT name FROM venues WHERE id = :id`, { id: venueId })?.name }
+        : null,
+    };
+  });
+
+  return { night_date: night, count: friends.length, friends };
+}
+
+/**
+ * People search for the Add-friends flow. A search endpoint is a privacy
+ * surface, so it returns only accounts that could already be opened: nobody who
+ * hid their profile, nobody blocked either way, and never a contact detail.
+ */
+export async function searchUsers(ctx) {
+  const user = requireUser(ctx);
+  const q = (ctx.query.q || '').trim().toLowerCase();
+  if (q.length < 2) return { query: q, users: [] };
+
+  const rows = all(
+    `SELECT u.id, u.first_name, u.date_of_birth, u.profile_photo_url,
+            EXISTS (SELECT 1 FROM follows f
+                     WHERE f.follower_id = :uid AND f.followee_id = u.id) AS following
+       FROM users u
+       JOIN privacy_settings p ON p.user_id = u.id
+      WHERE u.status = 'active'
+        AND u.id <> :uid
+        AND p.profile_visibility <> 'nobody'
+        AND lower(u.first_name) LIKE :like
+      ORDER BY u.first_name
+      LIMIT 25`,
+    { uid: user.id, like: `${q}%` },
+  );
+
+  const blocked = blockedIdsFor(user.id);
+  return {
+    query: q,
+    users: rows.filter((r) => !blocked.has(r.id)).map((r) => ({
+      ...serializePublicUser(r, user),
+      following: Boolean(r.following),
+    })),
+  };
 }
 
 /** Blocking is unilateral, immediate, silent, and symmetric in effect. */
@@ -236,6 +334,17 @@ export async function report(ctx) {
 
 function isFollowing(a, b) {
   return Boolean(get(`SELECT 1 AS ok FROM follows WHERE follower_id = :a AND followee_id = :b`, { a, b }));
+}
+
+/** Both directions followed — the bar for anything gated on "friends". */
+export function areMutual(a, b) {
+  if (a === b) return false;
+  return Boolean(get(
+    `SELECT 1 AS ok FROM follows f1
+       JOIN follows f2 ON f2.follower_id = f1.followee_id AND f2.followee_id = f1.follower_id
+      WHERE f1.follower_id = :a AND f1.followee_id = :b`,
+    { a, b },
+  ));
 }
 
 function canMessage(viewer, target) {

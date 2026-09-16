@@ -1,6 +1,8 @@
 import { all, get, run } from '../db.js';
 import { rankVenues, venueCount, venueRank, distanceMiles } from '../ranking.js';
 import { resolveNight } from './geo.js';
+import { partyLabel } from './rsvps.js';
+import { friendsGoingByVenue } from './social.js';
 import { nightLabel, nightDateFor, now } from '../lib/time.js';
 import { notFound } from '../lib/errors.js';
 import {
@@ -29,14 +31,22 @@ export async function feed(ctx) {
     ? venues.map((v) => ({ ...v, distance_miles: distanceMiles(lat, lng, v.latitude, v.longitude) }))
     : venues;
 
+  // "3 friends going" belongs on the card, not behind a second request.
+  const friends = friendsGoingByVenue(viewer?.id, night);
+  const withFriends = withDistance.map((v) => ({
+    ...v,
+    friends_going: friends.get(v.id)?.length ?? 0,
+    friends: friends.get(v.id)?.slice(0, 3) ?? [],
+  }));
+
   return {
     night_date: night,
     label: nightLabel(night),
     neighborhood: neighborhood
       ? { id: neighborhood.id, name: neighborhood.name, slug: neighborhood.slug }
       : null,
-    total_going: withDistance.reduce((sum, v) => sum + v.going, 0),
-    venues: withDistance,
+    total_going: withFriends.reduce((sum, v) => sum + v.going, 0),
+    venues: withFriends,
   };
 }
 
@@ -113,7 +123,8 @@ export async function peopleGoing(ctx) {
   const total = venueCount(venue.id, night);
 
   const rows = all(
-    `SELECT u.id, u.first_name, u.date_of_birth, u.profile_photo_url, u.gender, u.bio
+    `SELECT u.id, u.first_name, u.date_of_birth, u.profile_photo_url, u.gender, u.bio,
+            r.guests, r.guests_plus
        FROM rsvps r
        JOIN users u ON u.id = r.user_id
        JOIN privacy_settings p ON p.user_id = u.id
@@ -130,15 +141,24 @@ export async function peopleGoing(ctx) {
   const people = rows
     .filter((r) => !blocked.has(r.id))
     .filter((r) => (viewer && r.id === viewer.id) || canViewProfile(r.id, viewer))
-    .map((r) => serializePublicUser(r, viewer));
+    .map((r) => ({
+      ...serializePublicUser(r, viewer),
+      // The guests themselves have no account, so they appear as a badge on
+      // the person who is bringing them rather than as faces of their own.
+      guests: r.guests,
+      party_size: 1 + r.guests,
+      party_label: partyLabel(r.guests, Boolean(r.guests_plus)),
+    }));
 
   return {
     venue_id: venue.id,
     night_date: night,
     total_going: total,
-    // The gap between `total_going` and `people.length` is people who opted
-    // out — the count is always honest, the list is always consenting.
+    // total_going is headcount; the list holds account-holders only. The gap is
+    // opt-outs plus un-named guests — the count is always honest, the list is
+    // always consenting.
     visible: people.length,
+    visible_headcount: people.reduce((sum, p) => sum + p.party_size, 0),
     people,
   };
 }

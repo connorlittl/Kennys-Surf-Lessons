@@ -1,4 +1,13 @@
 // The RSVP — the one action the whole product is built around.
+//
+// An RSVP is a PARTY: the user plus the guests they say they're bringing. The
+// venue count is the sum of those headcounts, because a bar cares how many
+// bodies arrive, not how many of them installed the app.
+//
+// One venue per night. "Where are you going tonight" has a single answer, so
+// RSVPing somewhere new moves you rather than adding you — otherwise one
+// account could sit in three venues' counts at once and every number would be
+// soft. Switching is the common case, not an edge case.
 import { all, get, run, transaction } from '../db.js';
 import { validate } from '../lib/validate.js';
 import { now, nightDateFor, isValidNightDate, nightLabel } from '../lib/time.js';
@@ -9,9 +18,19 @@ import { venueCount, venueRank } from '../ranking.js';
 import { maybeEmitMilestone, notifyFollowersOfRsvp } from '../notifications.js';
 import { serializeVenue } from '../serialize.js';
 
+/**
+ * Guests are self-reported and unverifiable, so the contribution of any one
+ * account is capped. "5+" is stored as 5 with guests_plus set: the label says
+ * "5+", the count only ever credits 6 people. That bound is the whole reason
+ * one person cannot inflate a venue on their own.
+ */
+export const MAX_GUESTS = 5;
+
 const RSVP_SCHEMA = {
   venue_id: { type: 'int', required: true, min: 1 },
   night_date: { type: 'date' },
+  guests: { type: 'int', min: 0, max: MAX_GUESTS, default: 0 },
+  guests_plus: { type: 'bool', default: false },
 };
 
 /** POST /api/rsvps — "I'm Going". Idempotent. */
@@ -29,21 +48,48 @@ export async function create(ctx) {
     { uid: user.id, vid: venue.id, night },
   )?.status === 'going';
 
+  // "5+" always means exactly MAX_GUESTS worth of headcount.
+  const guests = input.guests_plus ? MAX_GUESTS : input.guests;
+
+  // Any other venue this user had called for the night is vacated.
+  const previous = get(
+    `SELECT r.id, r.venue_id, v.neighborhood_id, v.name
+       FROM rsvps r JOIN venues v ON v.id = r.venue_id
+      WHERE r.user_id = :uid AND r.night_date = :night
+        AND r.status = 'going' AND r.venue_id <> :vid`,
+    { uid: user.id, night, vid: venue.id },
+  );
+
   transaction(() => {
+    if (previous) {
+      run(`UPDATE rsvps SET status = 'not_going', guests = 0, guests_plus = 0, updated_at = :at WHERE id = :id`,
+        { at, id: previous.id });
+    }
     // The UNIQUE(user_id, venue_id, night_date) index is what makes the count
-    // trustworthy — a double tap can never become two people.
+    // trustworthy — a double tap can never become two parties. Re-tapping with
+    // a different party size updates the row rather than adding one.
     run(
-      `INSERT INTO rsvps (user_id, venue_id, night_date, status, created_at, updated_at)
-       VALUES (:uid, :vid, :night, 'going', :at, :at)
+      `INSERT INTO rsvps (user_id, venue_id, night_date, status, guests, guests_plus, created_at, updated_at)
+       VALUES (:uid, :vid, :night, 'going', :guests, :plus, :at, :at)
        ON CONFLICT (user_id, venue_id, night_date)
-       DO UPDATE SET status = 'going', updated_at = :at`,
-      { uid: user.id, vid: venue.id, night, at },
+       DO UPDATE SET status = 'going', guests = :guests, guests_plus = :plus, updated_at = :at`,
+      { uid: user.id, vid: venue.id, night, guests, plus: input.guests_plus, at },
     );
     ensureChatRoom(venue.id, night, at);
   });
 
   const count = venueCount(venue.id, night);
   broadcastCount(venue, night, count);
+
+  // The venue they left has to drop on every open client too, or the old
+  // number sits there looking authoritative.
+  if (previous) {
+    broadcastCount(
+      { id: previous.venue_id, name: previous.name, neighborhood_id: previous.neighborhood_id },
+      night,
+      venueCount(previous.venue_id, night),
+    );
+  }
 
   if (!wasGoing) {
     maybeEmitMilestone(venue, night, count);
@@ -53,9 +99,19 @@ export async function create(ctx) {
   return {
     status: 201,
     body: {
-      rsvp: { venue_id: venue.id, night_date: night, status: 'going' },
+      rsvp: {
+        venue_id: venue.id, night_date: night, status: 'going',
+        guests, guests_plus: input.guests_plus,
+        party_size: 1 + guests,
+        party_label: partyLabel(guests, input.guests_plus),
+      },
       going: count,
       chat: { venue_id: venue.id, night_date: night, unlocked: true },
+      // Non-null when this RSVP moved the user off another venue, so the client
+      // can update that card (and drop its chat) without a refetch.
+      switched_from: previous
+        ? { venue_id: previous.venue_id, name: previous.name, going: venueCount(previous.venue_id, night) }
+        : null,
     },
   };
 }
@@ -73,7 +129,9 @@ export async function cancel(ctx) {
   );
   if (!existing) throw notFound('You have not RSVPd to that night.');
 
-  run(`UPDATE rsvps SET status = 'not_going', updated_at = :at WHERE id = :id`,
+  // Guests are zeroed on cancel so a stale party size can never be resurrected
+  // by a later re-tap that does not send one.
+  run(`UPDATE rsvps SET status = 'not_going', guests = 0, guests_plus = 0, updated_at = :at WHERE id = :id`,
     { at: now(), id: existing.id });
 
   const count = venueCount(venue.id, night);
@@ -86,7 +144,7 @@ export async function cancel(ctx) {
 export async function mine(ctx) {
   const user = requireVerifiedUser(ctx);
   const rows = all(
-    `SELECT r.night_date, r.status, r.created_at,
+    `SELECT r.night_date, r.status, r.created_at, r.guests, r.guests_plus,
             v.*, n.name AS neighborhood_name, c.name AS city_name
        FROM rsvps r
        JOIN venues v ON v.id = r.venue_id
@@ -102,11 +160,20 @@ export async function mine(ctx) {
       night_date: row.night_date,
       label: nightLabel(row.night_date),
       created_at: row.created_at,
+      guests: row.guests,
+      party_size: 1 + row.guests,
+      party_label: partyLabel(row.guests, Boolean(row.guests_plus)),
       going: venueCount(row.id, row.night_date),
       rank: venueRank(row.id, row.night_date)?.rank ?? null,
       venue: serializeVenue(row),
     })),
   };
+}
+
+/** "+2" / "5+" / "" — what the button and the People Going badge show. */
+export function partyLabel(guests, plus) {
+  if (!guests) return '';
+  return plus ? `${MAX_GUESTS}+` : `+${guests}`;
 }
 
 /** Rooms are created on the first RSVP, not up front for every venue-night. */

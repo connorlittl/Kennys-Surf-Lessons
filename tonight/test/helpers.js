@@ -135,7 +135,19 @@ export function makeVenueAdmin(userId, venueId, { verified = true } = {}) {
   }
 }
 
+/** Headcount — what the product shows. A party of three counts as three. */
 export function countGoing(venueId, night = TONIGHT) {
-  return get(`SELECT COUNT(*) AS n FROM rsvps WHERE venue_id = :v AND night_date = :n AND status = 'going'`,
-    { v: venueId, n: night }).n;
+  return get(
+    `SELECT COALESCE(SUM(1 + guests), 0) AS n FROM rsvps
+      WHERE venue_id = :v AND night_date = :n AND status = 'going'`,
+    { v: venueId, n: night },
+  ).n;
+}
+
+/** Rows, not people — the other half of the dashboard's story. */
+export function countParties(venueId, night = TONIGHT) {
+  return get(
+    `SELECT COUNT(*) AS n FROM rsvps WHERE venue_id = :v AND night_date = :n AND status = 'going'`,
+    { v: venueId, n: night },
+  ).n;
 }

@@ -4,7 +4,7 @@ import { validate, EMAIL_RE } from '../lib/validate.js';
 import { now, nightDateFor, minutesAgo, nightLabel } from '../lib/time.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { requireVerifiedUser, requireVenueAdmin, requireUser } from '../auth.js';
-import { venueCount, venueRank, rankVenues } from '../ranking.js';
+import { venueCount, venueTotals, venueRank, rankVenues } from '../ranking.js';
 import { publish, T } from '../realtime.js';
 import { notifyPromotion } from '../notifications.js';
 import { serializeVenue, serializePromotion } from '../serialize.js';
@@ -117,12 +117,14 @@ export async function dashboard(ctx) {
   const venue = loadVenue(venueId);
   const night = ctx.query.night || nightDateFor();
 
-  const going = venueCount(venue.id, night);
+  const totals = venueTotals(venue.id, night);
+  const going = totals.going;
   const rank = venueRank(venue.id, night);
   const hourAgo = minutesAgo(60);
 
+  // People added in the last hour, not rows — a party of four arriving is four.
   const newRsvps = get(
-    `SELECT COUNT(*) AS n FROM rsvps
+    `SELECT COALESCE(SUM(1 + guests), 0) AS n FROM rsvps
       WHERE venue_id = :vid AND night_date = :night AND status = 'going' AND created_at >= :since`,
     { vid: venue.id, night, since: hourAgo },
   )?.n ?? 0;
@@ -132,6 +134,11 @@ export async function dashboard(ctx) {
       WHERE venue_id = :vid AND night_date = :night AND status = 'not_going' AND updated_at >= :since`,
     { vid: venue.id, night, since: hourAgo },
   )?.n ?? 0;
+
+  // Same weekday, seven days back — the only fair comparison in nightlife,
+  // where a Tuesday and a Saturday have nothing to say to each other.
+  const lastWeekNight = new Date(Date.parse(night) - 7 * 86_400_000).toISOString().slice(0, 10);
+  const lastWeek = venueCount(venue.id, lastWeekNight);
 
   const chatJoins = get(
     `SELECT COUNT(DISTINCT m.user_id) AS n FROM chat_messages m
@@ -156,17 +163,24 @@ export async function dashboard(ctx) {
     label: nightLabel(night),
     tonight: {
       going,
+      parties: totals.parties,
+      guests: totals.guests,
+      avg_party_size: totals.avg_party_size,
       rank: rank?.rank ?? null,
       of: rank?.of ?? 0,
       growth_last_hour: newRsvps,
       // Percentage growth against the count an hour ago; 0 → new arrivals only.
       growth_percent: priorHour > 0 ? Math.round((newRsvps / priorHour) * 100) : (newRsvps > 0 ? 100 : 0),
       cancellations_last_hour: cancels,
+      last_week: lastWeek,
+      // null rather than a fake number when there is no comparable night yet.
+      growth_vs_last_week: lastWeek > 0 ? Math.round(((going - lastWeek) / lastWeek) * 100) : null,
       chat_participants: chatJoins,
       promotion_views_24h: promoViews,
     },
     leaderboard: board.map((v) => ({
-      rank: v.rank, venue_id: v.id, name: v.name, going: v.going, is_you: v.id === venue.id,
+      rank: v.rank, venue_id: v.id, name: v.name, going: v.going, parties: v.parties,
+      is_you: v.id === venue.id,
     })),
     promotions: all(
       `SELECT p.*, v.name AS venue_name FROM promotions p JOIN venues v ON v.id = p.venue_id

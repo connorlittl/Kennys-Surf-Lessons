@@ -65,11 +65,17 @@ export function emit({ type, userIds, title, body, data = {}, venueId = null, ni
   return written;
 }
 
-/** Fires once per threshold per venue per night — 327→328 notifies nobody. */
+/**
+ * Fires once per threshold per venue per night — 327→328 notifies nobody.
+ * `count` is headcount, so a party of four can carry a venue over a threshold
+ * in one tap; the dedupe below still means each threshold fires at most once.
+ */
 export const MILESTONES = [100, 200, 300, 500, 1000];
 
 export function maybeEmitMilestone(venue, nightDate, count) {
-  const crossed = MILESTONES.find((m) => m === count);
+  // Headcount can jump by up to 6 in one RSVP, so match the highest threshold
+  // crossed rather than requiring an exact landing on it.
+  const crossed = [...MILESTONES].reverse().find((m) => count >= m);
   if (!crossed) return 0;
 
   const already = get(

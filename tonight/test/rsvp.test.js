@@ -40,14 +40,35 @@ describe('RSVP', () => {
     assert.equal(removed.body.going, added.body.going - 1);
   });
 
-  test('a user can be going to two venues on the same night', async () => {
+  test('RSVPing somewhere new moves you — one venue per night', async () => {
     const { client } = await signIn(server.base);
     await client.post('/api/rsvps', { venue_id: 1 });
-    await client.post('/api/rsvps', { venue_id: 2 });
+    const moved = await client.post('/api/rsvps', { venue_id: 2 });
+
+    assert.equal(moved.body.switched_from?.venue_id, 1, 'response names the venue left behind');
 
     const mine = await client.get('/api/rsvps/mine');
-    const venueIds = mine.body.rsvps.map((r) => r.venue.id).sort();
-    assert.deepEqual(venueIds, [1, 2]);
+    assert.deepEqual(mine.body.rsvps.map((r) => r.venue.id), [2],
+      'one answer to "where are you going tonight"');
+  });
+
+  test('switching venues decrements the one you left', async () => {
+    const first = await signIn(server.base);
+    await first.client.post('/api/rsvps', { venue_id: 1 });
+    const beforeSwitch = countGoing(1);
+
+    await first.client.post('/api/rsvps', { venue_id: 2 });
+    assert.equal(countGoing(1), beforeSwitch - 1);
+  });
+
+  test('you can still hold different venues on different nights', async () => {
+    const { client } = await signIn(server.base);
+    const tomorrow = new Date(Date.parse(TONIGHT) + 86_400_000).toISOString().slice(0, 10);
+    await client.post('/api/rsvps', { venue_id: 1, night_date: TONIGHT });
+    await client.post('/api/rsvps', { venue_id: 2, night_date: tomorrow });
+
+    const mine = await client.get('/api/rsvps/mine');
+    assert.equal(mine.body.rsvps.length, 2, 'the limit is per night, not per user');
   });
 
   test('rejects a night that has already passed', async () => {

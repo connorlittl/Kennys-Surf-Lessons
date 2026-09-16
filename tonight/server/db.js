@@ -16,7 +16,25 @@ export function openDatabase(path = process.env.TONIGHT_DB || DEFAULT_DB_PATH) {
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(readFileSync(join(here, 'schema.sql'), 'utf8'));
+  migrate();
   return db;
+}
+
+/**
+ * Additive migrations for databases created before a column existed.
+ * `CREATE TABLE IF NOT EXISTS` in schema.sql covers new installs; this covers
+ * the ones already on disk. Each entry is idempotent.
+ */
+const MIGRATIONS = [
+  ['rsvps', 'guests', 'ALTER TABLE rsvps ADD COLUMN guests INTEGER NOT NULL DEFAULT 0'],
+  ['rsvps', 'guests_plus', 'ALTER TABLE rsvps ADD COLUMN guests_plus INTEGER NOT NULL DEFAULT 0'],
+];
+
+function migrate() {
+  for (const [table, column, sql] of MIGRATIONS) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+    if (!columns.some((c) => c.name === column)) db.exec(sql);
+  }
 }
 
 export function getDb() {
