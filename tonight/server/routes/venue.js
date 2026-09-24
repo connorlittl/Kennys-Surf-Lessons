@@ -8,6 +8,9 @@ import { venueCount, venueTotals, venueRank, rankVenues } from '../ranking.js';
 import { publish, T } from '../realtime.js';
 import { notifyPromotion } from '../notifications.js';
 import { serializeVenue, serializePromotion } from '../serialize.js';
+import { feedbackSummary } from '../feedback.js';
+import { seriesForVenue } from '../series.js';
+import { bookingsForVenue } from '../performers.js';
 import { loadVenue } from './venues.js';
 
 const FREE_MAIL = new Set(['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'aol.com']);
@@ -187,6 +190,11 @@ export async function dashboard(ctx) {
         WHERE p.venue_id = :vid ORDER BY p.created_at DESC LIMIT 10`,
       { vid: venue.id },
     ).map(serializePromotion),
+    // The three things a manager acts on, on one screen: what the crowd said,
+    // what the venue is known for, and who is booked.
+    feedback: feedbackSummary(venue.id, { days: 30 }),
+    signature_nights: seriesForVenue(venue.id, { activeOnly: false }),
+    bookings: bookingsForVenue(venue.id),
   };
 }
 

@@ -3,6 +3,8 @@ import { rankVenues, venueCount, venueRank, distanceMiles } from '../ranking.js'
 import { resolveNight } from './geo.js';
 import { partyLabel } from './rsvps.js';
 import { friendsGoingByVenue } from './social.js';
+import { seriesByVenueForNight, seriesForVenue } from '../series.js';
+import { lineupByVenue } from '../performers.js';
 import { nightLabel, nightDateFor, now } from '../lib/time.js';
 import { notFound } from '../lib/errors.js';
 import {
@@ -31,12 +33,18 @@ export async function feed(ctx) {
     ? venues.map((v) => ({ ...v, distance_miles: distanceMiles(lat, lng, v.latitude, v.longitude) }))
     : venues;
 
-  // "3 friends going" belongs on the card, not behind a second request.
+  // "3 friends going", tonight's signature night, and who's playing all belong
+  // on the card — they are the reasons to pick one bar over another, and a
+  // second round trip per venue would make the feed feel dead.
   const friends = friendsGoingByVenue(viewer?.id, night);
+  const series = seriesByVenueForNight(night);
+  const lineups = lineupByVenue(night);
   const withFriends = withDistance.map((v) => ({
     ...v,
     friends_going: friends.get(v.id)?.length ?? 0,
     friends: friends.get(v.id)?.slice(0, 3) ?? [],
+    signature_night: series.get(v.id) ?? null,
+    lineup: lineups.get(v.id) ?? [],
   }));
 
   return {
@@ -96,6 +104,8 @@ export async function venueDetail(ctx) {
     { vid: venue.id, today: nightDateFor() },
   );
 
+  const signatureNight = seriesByVenueForNight(night).get(venue.id) ?? null;
+
   return {
     venue: serializeVenue(venue, {
       going,
@@ -106,6 +116,9 @@ export async function venueDetail(ctx) {
       label: nightLabel(night),
       promotions: promos,
       events,
+      signature_night: signatureNight,
+      series: seriesForVenue(venue.id),
+      lineup: lineupByVenue(night).get(venue.id) ?? [],
     }),
   };
 }

@@ -256,6 +256,98 @@ CREATE TABLE IF NOT EXISTS promotion_views (
   created_at    TEXT NOT NULL
 );
 
+-- ── Signature nights ──────────────────────────────────────────────────────
+-- A venue's recurring identity, not a one-off event: "Fish Races, Wednesdays".
+-- `venue_events` stays for one-off bookings on a specific date; a series is the
+-- thing a regular plans their week around, so it is stored by weekday and
+-- projected onto whatever night is being viewed.
+CREATE TABLE IF NOT EXISTS venue_series (
+  id              INTEGER PRIMARY KEY,
+  venue_id        INTEGER NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
+  title           TEXT NOT NULL,
+  tagline         TEXT,
+  description     TEXT,
+  weekday         INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),  -- 0 = Sunday
+  starts_at_local TEXT,                       -- "20:00", venue-local wall clock
+  image_url       TEXT,
+  active          INTEGER NOT NULL DEFAULT 1,
+  created_by      INTEGER REFERENCES users(id),
+  created_at      TEXT NOT NULL
+);
+
+-- ── Guest feedback ────────────────────────────────────────────────────────
+-- Only someone who actually said they were going can rate the night, which is
+-- what separates this from a public review site. One response per person per
+-- venue per night.
+--
+-- `user_id` is kept for moderation and for the one-per-night rule, but it is
+-- NEVER returned to the venue: a manager who can identify the complainer gets
+-- compliments, not feedback. See docs/10-venue-feedback.md.
+CREATE TABLE IF NOT EXISTS venue_feedback (
+  id          INTEGER PRIMARY KEY,
+  venue_id    INTEGER NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
+  user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  night_date  TEXT NOT NULL,
+  rating      INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  comment     TEXT,
+  status      TEXT NOT NULL DEFAULT 'visible'
+                CHECK (status IN ('visible','removed')),
+  created_at  TEXT NOT NULL,
+  UNIQUE (user_id, venue_id, night_date)
+);
+
+-- Per-aspect scores, so "3 stars" becomes "music good, wait times bad" —
+-- the difference between a rating and something a manager can act on.
+CREATE TABLE IF NOT EXISTS venue_feedback_scores (
+  feedback_id INTEGER NOT NULL REFERENCES venue_feedback(id) ON DELETE CASCADE,
+  aspect      TEXT NOT NULL,
+  score       INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+  PRIMARY KEY (feedback_id, aspect)
+);
+
+-- ── Performers (DJs and acts) ─────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS performers (
+  id                  INTEGER PRIMARY KEY,
+  slug                TEXT NOT NULL UNIQUE,
+  name                TEXT NOT NULL,
+  bio                 TEXT,
+  genres              TEXT,
+  photo_url           TEXT,
+  instagram           TEXT,
+  city_id             INTEGER REFERENCES cities(id),
+  claimed_by          INTEGER REFERENCES users(id),
+  verification_status TEXT NOT NULL DEFAULT 'unclaimed'
+                        CHECK (verification_status IN ('unclaimed','pending','verified','rejected')),
+  status              TEXT NOT NULL DEFAULT 'active'
+                        CHECK (status IN ('active','suspended')),
+  created_at          TEXT NOT NULL
+);
+
+-- "I want to see this person." One vote per user per performer — the demand
+-- signal a venue books against.
+CREATE TABLE IF NOT EXISTS performer_votes (
+  performer_id INTEGER NOT NULL REFERENCES performers(id) ON DELETE CASCADE,
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (performer_id, user_id)
+);
+
+-- A venue asks a performer for a night; a claimed performer answers. An
+-- unclaimed one stays 'requested' until someone claims the profile.
+CREATE TABLE IF NOT EXISTS performer_bookings (
+  id            INTEGER PRIMARY KEY,
+  performer_id  INTEGER NOT NULL REFERENCES performers(id) ON DELETE CASCADE,
+  venue_id      INTEGER NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
+  night_date    TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'requested'
+                  CHECK (status IN ('requested','confirmed','declined','cancelled')),
+  message       TEXT,
+  requested_by  INTEGER REFERENCES users(id),
+  responded_at  TEXT,
+  created_at    TEXT NOT NULL,
+  UNIQUE (performer_id, venue_id, night_date)
+);
+
 -- ── Notifications ─────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS notifications (
   id          INTEGER PRIMARY KEY,
@@ -352,3 +444,8 @@ CREATE INDEX IF NOT EXISTS idx_reports_status      ON reports(status, severity, 
 CREATE INDEX IF NOT EXISTS idx_sessions_user       ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_friendships_req      ON friendships(requester_id, status);
 CREATE INDEX IF NOT EXISTS idx_friendships_addr     ON friendships(addressee_id, status);
+CREATE INDEX IF NOT EXISTS idx_series_venue         ON venue_series(venue_id, weekday, active);
+CREATE INDEX IF NOT EXISTS idx_feedback_venue       ON venue_feedback(venue_id, night_date, status);
+CREATE INDEX IF NOT EXISTS idx_votes_performer      ON performer_votes(performer_id);
+CREATE INDEX IF NOT EXISTS idx_bookings_venue_night ON performer_bookings(venue_id, night_date, status);
+CREATE INDEX IF NOT EXISTS idx_bookings_performer   ON performer_bookings(performer_id, status);

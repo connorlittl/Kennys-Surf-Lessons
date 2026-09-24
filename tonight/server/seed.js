@@ -305,6 +305,104 @@ function seed({ reset = false } = {}) {
         { uid: other, vid: mavericks.id, night: tonight, at });
     }
 
+    // ── Signature nights ────────────────────────────────────────────────
+    // What each bar is *known for* on a given weekday.
+    const SIGNATURE = [
+      ['pb-tavern', 'Fish Races', 'Wednesdays since 2011', 3, '20:00',
+       'Two fish, one tank, the whole bar shouting. Free to enter, winner drinks free.'],
+      ['moonshine-beach', 'Line Dancing Lessons', 'Thursdays', 4, '19:00', null],
+      ['mavericks', 'Industry Night', 'Mondays — service industry half off', 1, '21:00', null],
+      ['open-bar', 'Punk Karaoke', 'Tuesdays', 2, '22:00', null],
+      ['garnet-social', 'Vinyl Sundays', 'Sundays, all records, no requests', 0, '18:00', null],
+      ['society-pb', 'Saturday Residency', null, 6, '22:00', null],
+    ];
+    for (const [slug, title, tagline, weekday, startsAt, description] of SIGNATURE) {
+      const v = get(`SELECT id FROM venues WHERE slug = :s`, { s: slug });
+      if (!v) continue;
+      run(`INSERT INTO venue_series (venue_id, title, tagline, description, weekday,
+                                     starts_at_local, created_by, created_at)
+           VALUES (:vid, :title, :tag, :desc, :wd, :starts, :uid, :at)`,
+        { vid: v.id, title, tag: tagline, desc: description, wd: weekday,
+          starts: startsAt, uid: owner, at });
+    }
+
+    // ── Performers ──────────────────────────────────────────────────────
+    const DJS = [
+      ['Nova Reyes', 'house, disco', 62],
+      ['Tiny Kingdom', 'indie, dance-punk', 48],
+      ['DJ Saltwater', 'reggaeton, top 40', 41],
+      ['Marisol', 'afrohouse', 33],
+      ['The Undertow', 'live funk', 27],
+      ['Bit Rot', 'techno', 19],
+      ['Kai Delgado', 'hip-hop, r&b', 14],
+      ['Palm Static', 'lo-fi, downtempo', 8],
+    ];
+    const crowdForVotes = crowd.slice(0, 120);
+    for (const [name, genres, wanted] of DJS) {
+      const res = run(
+        `INSERT INTO performers (slug, name, genres, bio, city_id, verification_status, created_at)
+         VALUES (:slug, :name, :genres, :bio, 1, 'unclaimed', :at)`,
+        {
+          slug: slugify(name), name, genres,
+          bio: `${genres.split(',')[0].trim()} — playing around San Diego.`,
+          at,
+        },
+      );
+      const pid = Number(res.lastInsertRowid);
+      for (let i = 0; i < wanted && i < crowdForVotes.length; i++) {
+        run(`INSERT OR IGNORE INTO performer_votes (performer_id, user_id, created_at)
+             VALUES (:pid, :uid, :at)`,
+          { pid, uid: crowdForVotes[i], at: new Date(Date.now() - i * 3600_000).toISOString() });
+      }
+    }
+
+    // The demo venue owner has one act confirmed and one still waiting.
+    const nova = get(`SELECT id FROM performers WHERE slug = 'nova-reyes'`);
+    const tiny = get(`SELECT id FROM performers WHERE slug = 'tiny-kingdom'`);
+    run(`INSERT OR IGNORE INTO performer_bookings (performer_id, venue_id, night_date, status,
+                                                   message, requested_by, responded_at, created_at)
+         VALUES (:pid, :vid, :night, 'confirmed', 'Headline slot', :uid, :at, :at)`,
+      { pid: nova.id, vid: mavericks.id, night: strip[1].night_date, uid: owner, at });
+    run(`INSERT OR IGNORE INTO performer_bookings (performer_id, venue_id, night_date, status,
+                                                   message, requested_by, created_at)
+         VALUES (:pid, :vid, :night, 'requested', 'Open to Friday?', :uid, :at)`,
+      { pid: tiny.id, vid: mavericks.id, night: strip[2].night_date, uid: owner, at });
+
+    // ── Guest feedback ──────────────────────────────────────────────────
+    // Past nights, from people who actually went, so the dashboard has a real
+    // aggregate rather than an empty state.
+    const pastNight = new Date(Date.parse(tonight) - 86_400_000).toISOString().slice(0, 10);
+    const COMMENTS = [
+      'Line was 40 minutes and nobody told us how long it would be.',
+      'Music was perfect, bar service was slow after midnight.',
+      'Loved it. Bathrooms need attention though.',
+      'Too packed by 11, could not get to the bar at all.',
+      'Best night out in PB this month.',
+      'Drinks were pricey for what they were.',
+      'Bouncer was great, really friendly.',
+      null,
+    ];
+    const raters = crowd.slice(200, 208);
+    raters.forEach((uid, i) => {
+      run(`INSERT OR IGNORE INTO rsvps (user_id, venue_id, night_date, status, created_at, updated_at)
+           VALUES (:uid, :vid, :night, 'going', :at, :at)`,
+        { uid, vid: mavericks.id, night: pastNight, at });
+      const res = run(
+        `INSERT OR IGNORE INTO venue_feedback (venue_id, user_id, night_date, rating, comment, created_at)
+         VALUES (:vid, :uid, :night, :rating, :comment, :at)`,
+        { vid: mavericks.id, uid, night: pastNight, rating: 3 + (i % 3) - 1,
+          comment: COMMENTS[i % COMMENTS.length], at },
+      );
+      const fid = Number(res.lastInsertRowid);
+      if (!fid) return;
+      // Wait times are the consistent complaint; music is the consistent win.
+      const scores = { music: 5 - (i % 2), wait: 1 + (i % 2), service: 3, value: 3 + (i % 2), crowd: 4 };
+      for (const [aspect, score] of Object.entries(scores)) {
+        run(`INSERT OR REPLACE INTO venue_feedback_scores (feedback_id, aspect, score)
+             VALUES (:id, :a, :s)`, { id: fid, a: aspect, s: score });
+      }
+    });
+
     // An open report so the moderation queue has something in it.
     const firstMessage = get(`SELECT id FROM chat_messages ORDER BY id LIMIT 1`);
     run(

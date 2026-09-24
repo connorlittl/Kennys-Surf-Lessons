@@ -9,6 +9,9 @@ import * as social from './social.js';
 import * as notifications from './notifications.js';
 import * as venue from './venue.js';
 import * as admin from './admin.js';
+import * as performers from './performers.js';
+import * as feedback from './feedback.js';
+import * as series from './series.js';
 import { stream } from './stream.js';
 
 export default [
@@ -88,6 +91,29 @@ export default [
   ['POST',   '/api/admin/users/:id/status',    admin.setUserStatus],
   ['POST',   '/api/admin/venues/:id/status',   admin.setVenueStatus],
   ['GET',    '/api/admin/audit',               admin.auditLog],
+
+  // Performers — the demand board and bookings
+  ['GET',    '/api/performers',                       performers.list],
+  ['GET',    '/api/performers/:id',                   performers.detail],
+  ['POST',   '/api/performers/:id/vote',              performers.vote],
+  ['GET',    '/api/performer-bookings/mine',          performers.myBookings],
+  ['POST',   '/api/performer-bookings/:id/respond',   performers.respond],
+
+  // Signature nights
+  ['GET',    '/api/venues/:id/series',                series.listPublic],
+  ['GET',    '/api/venue/:id/series',                 series.listForOwner],
+  ['POST',   '/api/venue/:id/series',                 series.create],
+  ['PATCH',  '/api/venue/:id/series/:seriesId',       series.update],
+
+  // Guest feedback
+  ['GET',    '/api/feedback/pending',                 feedback.pending],
+  ['POST',   '/api/venues/:id/feedback',              feedback.submit],
+  ['GET',    '/api/venues/:id/feedback/mine',         feedback.mine],
+  ['GET',    '/api/venue/:id/feedback',               feedback.summary],
+
+  // Venue-side bookings
+  ['POST',   '/api/venue/:id/bookings',               performers.requestForVenue],
+  ['GET',    '/api/venue/:id/bookings',               performers.listForVenue],
 
   // Realtime
   ['GET',    '/api/stream',                 stream],

@@ -41,6 +41,14 @@ export function validate(body, schema) {
           fields[key] = 'Must be a date (YYYY-MM-DD).'; continue;
         }
         break;
+      case 'object':
+        if (typeof value !== 'object' || Array.isArray(value)) {
+          fields[key] = 'Must be an object.'; continue;
+        }
+        if (rule.maxKeys && Object.keys(value).length > rule.maxKeys) {
+          fields[key] = `At most ${rule.maxKeys} entries.`; continue;
+        }
+        break;
       case 'array':
         if (!Array.isArray(value)) { fields[key] = 'Must be a list.'; continue; }
         if (rule.max && value.length > rule.max) { fields[key] = `At most ${rule.max} items.`; continue; }
