@@ -40,9 +40,25 @@ export function clearedCookie() {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
+/**
+ * The session token, from either transport.
+ *
+ * Web sends an HttpOnly cookie, which is right in a browser because XSS cannot
+ * read it. React Native has no cookie jar worth relying on, so the mobile app
+ * keeps the same opaque token in expo-secure-store and sends it as a Bearer
+ * header. Same token, same sessions row, same revocation — only the carrier
+ * differs. (This is also the shape Supabase Auth uses, so the eventual swap
+ * touches how the token is minted, not how it is read.)
+ */
+function tokenFrom(req) {
+  const header = req.headers.authorization;
+  if (header && header.startsWith('Bearer ')) return header.slice(7).trim();
+  return parseCookies(req)[SESSION_COOKIE] || null;
+}
+
 /** Resolves the caller. Returns null for anonymous requests. */
 export function resolveUser(req) {
-  const token = parseCookies(req)[SESSION_COOKIE];
+  const token = tokenFrom(req);
   if (!token) return null;
 
   const row = get(

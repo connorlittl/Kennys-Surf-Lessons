@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "Rally",
+    "slug": "rally",
+    "scheme": "rally",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0A0912",
+    "newArchEnabled": true,
+    "ios": { "supportsTablet": false, "bundleIdentifier": "com.rally.app" },
+    "android": { "package": "com.rally.app" },
+    "web": { "bundler": "metro", "output": "single" },
+    "plugins": ["expo-router", "expo-secure-store"],
+    "experiments": { "typedRoutes": true }
+  }
+}

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { openDatabase } from './db.js';
 import { resolveUser } from './auth.js';
-import { readJsonBody, sendError, sendJson, clientIp, SECURITY_HEADERS } from './lib/http.js';
+import { readJsonBody, sendError, sendJson, clientIp, corsHeaders, SECURITY_HEADERS } from './lib/http.js';
 import { ApiError, notFound } from './lib/errors.js';
 import { consume } from './lib/ratelimit.js';
 import routes from './routes/index.js';
@@ -56,6 +56,10 @@ export function createServer() {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
 
     try {
+      if (url.pathname.startsWith('/api/')) {
+        for (const [k, v] of Object.entries(corsHeaders(req))) res.setHeader(k, v);
+        if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+      }
       if (!url.pathname.startsWith('/api/')) return await serveStatic(url.pathname, res);
 
       const matched = matchRoute(req.method, url.pathname);

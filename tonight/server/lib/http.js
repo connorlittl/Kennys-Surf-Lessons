@@ -9,6 +9,27 @@ export const SECURITY_HEADERS = {
     "default-src 'self'; img-src 'self' data: https:; style-src 'self'; script-src 'self'; connect-src 'self'",
 };
 
+/**
+ * The Expo client runs on its own origin, so the API has to say who may call
+ * it. Allow-list only — never `*` alongside credentials — and echo the origin
+ * so cookie-based web clients keep working next to Bearer ones.
+ */
+export function corsHeaders(req) {
+  const origin = req.headers.origin;
+  if (!origin) return {};
+  const allowed = (process.env.TONIGHT_ALLOWED_ORIGINS
+    || 'http://localhost:8081,http://localhost:4400,http://localhost:19006')
+    .split(',').map((o) => o.trim());
+  if (!allowed.includes(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+    Vary: 'Origin',
+  };
+}
+
 export function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {

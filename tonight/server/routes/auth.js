@@ -88,7 +88,12 @@ export async function signup(ctx) {
   return {
     status: 201,
     headers: { 'Set-Cookie': sessionCookie(session.token, session.expiresAt) },
-    body: { user: serializeSelf(user), verification: code },
+    // Web ignores `session` and uses the cookie; native stores the token.
+    body: {
+      user: serializeSelf(user),
+      verification: code,
+      session: { token: session.token, expires_at: session.expiresAt },
+    },
   };
 }
 
@@ -113,7 +118,10 @@ export async function login(ctx) {
   const session = createSession(user.id, ctx.req.headers['user-agent'] || '');
   return {
     headers: { 'Set-Cookie': sessionCookie(session.token, session.expiresAt) },
-    body: { user: serializeSelf(user) },
+    body: {
+      user: serializeSelf(user),
+      session: { token: session.token, expires_at: session.expiresAt },
+    },
   };
 }
 

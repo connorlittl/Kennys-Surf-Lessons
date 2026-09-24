@@ -273,6 +273,38 @@ function seed({ reset = false } = {}) {
       { vid: mavericks.id, night: strip[1].night_date, at },
     );
 
+    // ── Friendships ─────────────────────────────────────────────────────
+    // The Friends screen is only meaningful with all three states present:
+    // accepted friends, a request waiting on you, and one you sent.
+    const socialPool = all(
+      `SELECT id FROM users WHERE role = 'USER' AND id <> :demo ORDER BY id LIMIT 8`,
+      { demo: demo },
+    ).map((r) => r.id);
+
+    const accepted = socialPool.slice(0, 4);
+    const incoming = socialPool.slice(4, 6);   // they asked the demo user
+    const outgoing = socialPool.slice(6, 8);   // the demo user asked them
+
+    for (const other of accepted) {
+      run(`INSERT OR IGNORE INTO friendships (requester_id, addressee_id, status, created_at, responded_at)
+           VALUES (:a, :b, 'accepted', :at, :at)`, { a: demo, b: other, at });
+    }
+    for (const other of incoming) {
+      run(`INSERT OR IGNORE INTO friendships (requester_id, addressee_id, status, created_at)
+           VALUES (:a, :b, 'pending', :at)`, { a: other, b: demo, at });
+    }
+    for (const other of outgoing) {
+      run(`INSERT OR IGNORE INTO friendships (requester_id, addressee_id, status, created_at)
+           VALUES (:a, :b, 'pending', :at)`, { a: demo, b: other, at });
+    }
+
+    // Put two friends somewhere tonight so the feed's "N friends going" is live.
+    for (const other of accepted.slice(0, 2)) {
+      run(`INSERT OR IGNORE INTO rsvps (user_id, venue_id, night_date, status, guests, created_at, updated_at)
+           VALUES (:uid, :vid, :night, 'going', 1, :at, :at)`,
+        { uid: other, vid: mavericks.id, night: tonight, at });
+    }
+
     // An open report so the moderation queue has something in it.
     const firstMessage = get(`SELECT id FROM chat_messages ORDER BY id LIMIT 1`);
     run(

@@ -120,11 +120,15 @@ export async function postMessage(ctx) {
       WHERE m.id = :id`,
     { id: Number(result.lastInsertRowid) },
   );
-  const payload = serializeMessage(row, null);
+  // Two audiences, two answers for `is_mine`: the sender gets an accurate one
+  // in their response; the broadcast below goes to everyone, so recipients
+  // decide for themselves by comparing author id.
+  const payload = serializeMessage(row, user);
+  const broadcast = serializeMessage(row, null);
 
   // The block filter runs at fan-out time, so it holds for messages already
   // in flight — not just for history.
-  publish(T.chat(venue.id, night), 'chat_message', { ...payload, venue_id: venue.id, night_date: night },
+  publish(T.chat(venue.id, night), 'chat_message', { ...broadcast, venue_id: venue.id, night_date: night },
     (client) => !client.blocked?.has(user.id));
 
   if (asVenue) {
