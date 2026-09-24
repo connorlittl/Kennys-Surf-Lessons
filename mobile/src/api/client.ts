@@ -8,8 +8,9 @@
  */
 import { loadToken, saveToken, clearToken } from '@/lib/storage';
 import type {
-  ChatRoom, ChatSummary, Feed, Friend, FriendRequest, FriendsResponse,
-  Me, NightOption, RsvpResult, SearchResult,
+  Booking, ChatRoom, ChatSummary, Feed, FeedbackSummary, Friend, FriendRequest,
+  FriendsResponse, Me, MyFeedback, NightOption, PendingFeedbackNight, Performer,
+  RsvpResult, SearchResult, SignatureNight, VenueDashboard,
 } from './types';
 
 /**
@@ -180,6 +181,51 @@ export const api = {
     request<{ message: import('./types').ChatMessage }>(
       'POST', `/api/chats/${venueId}/${night}/messages`, { body },
     ),
+
+  // ── performers ──────────────────────────────────────────────────────
+  performers: (q?: string) =>
+    request<{ performers: Performer[] }>('GET', `/api/performers${qs({ q })}`),
+
+  performer: (id: number) =>
+    request<{ performer: Performer }>('GET', `/api/performers/${id}`),
+
+  votePerformer: (id: number) =>
+    request<{ performer_id: number; voted: boolean; votes: number }>(
+      'POST', `/api/performers/${id}/vote`, {},
+    ),
+
+  myBookings: () => request<{ bookings: Booking[] }>('GET', '/api/performer-bookings/mine'),
+
+  respondToBooking: (id: number, action: 'confirm' | 'decline') =>
+    request<{ booking: Booking }>('POST', `/api/performer-bookings/${id}/respond`, { action }),
+
+  // ── signature nights ────────────────────────────────────────────────
+  venueSeries: (venueId: number) =>
+    request<{ series: SignatureNight[] }>('GET', `/api/venues/${venueId}/series`),
+
+  // ── feedback ────────────────────────────────────────────────────────
+  pendingFeedback: () =>
+    request<{ nights: PendingFeedbackNight[] }>('GET', '/api/feedback/pending'),
+
+  myFeedback: (venueId: number, night: string) =>
+    request<{ feedback: MyFeedback | null; can_submit: boolean }>(
+      'GET', `/api/venues/${venueId}/feedback/mine${qs({ night })}`,
+    ),
+
+  submitFeedback: (venueId: number, input: {
+    night_date: string; rating: number; comment?: string;
+    scores?: Record<string, number>;
+  }) => request<{ saved: boolean; updated: boolean }>('POST', `/api/venues/${venueId}/feedback`, input),
+
+  venueFeedback: (venueId: number, days = 30) =>
+    request<FeedbackSummary & { days: number }>('GET', `/api/venue/${venueId}/feedback${qs({ days })}`),
+
+  myVenues: () => request<{ venues: { id: number; name: string; verified: boolean }[] }>(
+    'GET', '/api/venue/mine',
+  ),
+
+  venueDashboard: (venueId: number, night?: string) =>
+    request<VenueDashboard>('GET', `/api/venue/${venueId}/dashboard${qs({ night })}`),
 };
 
 export type Api = typeof api;

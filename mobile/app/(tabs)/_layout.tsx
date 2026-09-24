@@ -48,6 +48,10 @@ export default function TabsLayout() {
         options={{ title: 'Friends', tabBarIcon: ({ focused }) => <TabIcon glyph="👥" focused={focused} /> }}
       />
       <Tabs.Screen
+        name="djs"
+        options={{ title: 'DJs', tabBarIcon: ({ focused }) => <TabIcon glyph="🎧" focused={focused} /> }}
+      />
+      <Tabs.Screen
         name="chats"
         options={{ title: 'Chat', tabBarIcon: ({ focused }) => <TabIcon glyph="💬" focused={focused} /> }}
       />

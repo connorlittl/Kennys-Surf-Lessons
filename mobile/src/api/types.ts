@@ -79,6 +79,8 @@ export interface FeedVenue {
   distance_miles?: number | null;
   friends_going: number;
   friends: { id: number; first_name: string; profile_photo_url: string | null }[];
+  signature_night: SignatureNight | null;
+  lineup: LineupAct[];
 }
 
 export interface Feed {
@@ -166,4 +168,106 @@ export interface RsvpResult {
   going: number;
   chat: { venue_id: number; night_date: string; unlocked: boolean };
   switched_from: { venue_id: number; name: string; going: number } | null;
+}
+
+// ── Signature nights ────────────────────────────────────────────────────
+export interface SignatureNight {
+  id: number;
+  venue_id: number;
+  venue_name: string | null;
+  title: string;
+  tagline: string | null;
+  description: string | null;
+  weekday: number;
+  weekday_name: string;
+  starts_at_local: string | null;
+  image_url: string | null;
+  active: boolean;
+}
+
+// ── Performers ──────────────────────────────────────────────────────────
+export interface Performer {
+  id: number;
+  slug: string;
+  name: string;
+  bio: string | null;
+  genres: string[];
+  photo_url: string | null;
+  instagram: string | null;
+  verified: boolean;
+  rank?: number;
+  votes: number;
+  votes_week?: number;
+  viewer_voted: boolean;
+  next_booking?: { night_date: string; venue_id: number; venue_name: string } | null;
+  upcoming?: { night_date: string; venue_id: number; venue_name: string }[];
+}
+
+export interface LineupAct {
+  id: number;
+  name: string;
+  slug: string;
+  genres: string[];
+  photo_url: string | null;
+  verified: boolean;
+}
+
+export interface Booking {
+  id: number;
+  performer_id: number;
+  performer_name: string | null;
+  venue_id: number;
+  venue_name: string | null;
+  night_date: string;
+  status: 'requested' | 'confirmed' | 'declined' | 'cancelled';
+  message: string | null;
+  created_at: string;
+  responded_at: string | null;
+}
+
+// ── Feedback ────────────────────────────────────────────────────────────
+export type FeedbackAspect = 'music' | 'wait' | 'service' | 'value' | 'crowd' | 'space';
+
+export interface PendingFeedbackNight {
+  venue_id: number;
+  venue_name: string;
+  night_date: string;
+}
+
+export interface MyFeedback {
+  rating: number;
+  comment: string | null;
+  scores: Partial<Record<FeedbackAspect, number>>;
+  night_date: string;
+}
+
+export interface FeedbackSummary {
+  responses: number;
+  min_responses: number;
+  enough: boolean;
+  message?: string;
+  avg_rating: number | null;
+  weakest?: { aspect: string; label: string; avg_score: number; responses: number } | null;
+  strongest?: { aspect: string; label: string; avg_score: number; responses: number } | null;
+  aspects: { aspect: string; label: string; avg_score: number; responses: number }[];
+  comments: { comment: string; rating: number; night_date: string }[];
+  trend: { night_date: string; responses: number; avg_rating: number }[];
+}
+
+export interface VenueDashboard {
+  venue: { id: number; name: string; verified: boolean; neighborhood: string | null };
+  label: NightLabel;
+  tonight: {
+    going: number; parties: number; guests: number; avg_party_size: number;
+    rank: number | null; of: number;
+    growth_last_hour: number; growth_percent: number;
+    cancellations_last_hour: number;
+    last_week: number; growth_vs_last_week: number | null;
+    chat_participants: number; promotion_views_24h: number;
+  };
+  leaderboard: { rank: number; venue_id: number; name: string; going: number; is_you: boolean }[];
+  promotions: Promotion[];
+  feedback: FeedbackSummary;
+  signature_nights: SignatureNight[];
+  bookings: Booking[];
 }

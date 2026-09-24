@@ -1,12 +1,26 @@
-import { View, Text, ScrollView } from 'react-native';
+import { useCallback, useState } from 'react';
+import { View, Text, ScrollView, Pressable } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '@/lib/session';
-import { Avatar, Button, Eyebrow, Panel, Screen } from '@/components/ui';
-import { C, space, text, weight } from '@/design/theme';
+import { api } from '@/api/client';
+import type { PendingFeedbackNight } from '@/api/types';
+import { Avatar, Button, Chip, Eyebrow, Panel, Screen } from '@/components/ui';
+import { C, radius, space, text, weight } from '@/design/theme';
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { user, signOut } = useSession();
+  const [pending, setPending] = useState<PendingFeedbackNight[]>([]);
+  const [venues, setVenues] = useState<{ id: number; name: string }[]>([]);
+
+  useFocusEffect(useCallback(() => {
+    // Both are optional extras — a failure here must not break the profile.
+    void api.pendingFeedback().then((r) => setPending(r.nights)).catch(() => setPending([]));
+    void api.myVenues().then((r) => setVenues(r.venues)).catch(() => setVenues([]));
+  }, []));
+
   if (!user) return null;
 
   const p = user.privacy;
@@ -32,6 +46,66 @@ export default function ProfileScreen() {
             <Text style={[text.faint, { marginTop: 4 }]}>{user.interests.join(' · ')}</Text>
           ) : null}
         </View>
+
+        {pending.length ? (
+          <>
+            <View style={{ marginTop: space.xxl, marginBottom: space.sm }}>
+              <Eyebrow>Rate where you went</Eyebrow>
+            </View>
+            {pending.slice(0, 4).map((n) => (
+              <Pressable
+                key={`${n.venue_id}-${n.night_date}`}
+                accessibilityRole="button"
+                accessibilityLabel={`Rate ${n.venue_name} on ${n.night_date}`}
+                onPress={() => router.push(
+                  `/feedback/${n.venue_id}/${n.night_date}?name=${encodeURIComponent(n.venue_name)}`,
+                )}
+                style={({ pressed }) => ({
+                  backgroundColor: pressed ? C.panel2 : C.panel,
+                  borderRadius: radius.lg, borderWidth: 1, borderColor: C.line,
+                  padding: space.md, marginBottom: space.sm,
+                  flexDirection: 'row', alignItems: 'center', gap: space.md,
+                })}
+              >
+                <Text style={{ fontSize: 20 }}>★</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ ...text.body, fontWeight: weight.bold }}>{n.venue_name}</Text>
+                  <Text style={text.faint}>{n.night_date} · anonymous</Text>
+                </View>
+                <Text style={{ color: C.faint, fontSize: 18 }}>›</Text>
+              </Pressable>
+            ))}
+          </>
+        ) : null}
+
+        {venues.length ? (
+          <>
+            <View style={{ marginTop: space.xxl, marginBottom: space.sm }}>
+              <Eyebrow>Your venues</Eyebrow>
+            </View>
+            {venues.map((v) => (
+              <Pressable
+                key={v.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Open the ${v.name} dashboard`}
+                onPress={() => router.push(`/venue/${v.id}`)}
+                style={({ pressed }) => ({
+                  backgroundColor: pressed ? C.panel2 : C.panel,
+                  borderRadius: radius.lg, borderWidth: 1, borderColor: C.line,
+                  padding: space.md, marginBottom: space.sm,
+                  flexDirection: 'row', alignItems: 'center', gap: space.md,
+                })}
+              >
+                <Text style={{ fontSize: 20 }}>🏪</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ ...text.body, fontWeight: weight.bold }}>{v.name}</Text>
+                  <Text style={text.faint}>Crowd, feedback, bookings</Text>
+                </View>
+                <Text style={{ color: C.faint, fontSize: 18 }}>›</Text>
+              </Pressable>
+            ))}
+          </>
+        ) : null}
 
         <View style={{ marginTop: space.xxl, marginBottom: space.sm }}><Eyebrow>Privacy</Eyebrow></View>
         <Panel>

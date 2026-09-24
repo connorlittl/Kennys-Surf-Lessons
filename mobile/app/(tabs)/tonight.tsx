@@ -184,6 +184,26 @@ function VenueCard({
         </Text>
       ) : null}
 
+      {v.signature_night ? (
+        <View style={{ marginTop: space.sm, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Text style={{ fontSize: 13 }}>⭐</Text>
+          <Text style={{ color: C.text, fontSize: 13, fontWeight: weight.bold }} numberOfLines={1}>
+            {v.signature_night.title}
+          </Text>
+          {v.signature_night.tagline ? (
+            <Text style={[text.faint, { flex: 1 }]} numberOfLines={1}>
+              {v.signature_night.tagline}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      {v.lineup.length ? (
+        <Text style={{ color: C.goHi, fontSize: 12.5, fontWeight: weight.semi, marginTop: 4 }}>
+          🎧 {v.lineup.map((a) => a.name).join(', ')}
+        </Text>
+      ) : null}
+
       {v.promotion ? (
         <View style={{ marginTop: space.sm, backgroundColor: C.panel2, borderRadius: radius.sm, padding: 9 }}>
           <Text style={{ color: C.heatB, fontSize: 12.5, fontWeight: weight.bold }}>💥 {v.promotion.title}</Text>

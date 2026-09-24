@@ -19,6 +19,8 @@ export default function RootLayout() {
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="sign-in" options={{ animation: 'fade' }} />
           <Stack.Screen name="chat/[venueId]/[night]" />
+          <Stack.Screen name="feedback/[venueId]/[night]" />
+          <Stack.Screen name="venue/[id]" />
         </Stack>
       </SessionProvider>
     </SafeAreaProvider>
